@@ -2,7 +2,7 @@
 <resources>
     <!-- Base theme with AppCompat fallback so all ?attr/ resolve even on odd ROMs -->
     <style name="Base.Theme.HIHUMODZEXE" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/primary_blue</item>
+        <item name="colorPrimary">@color/hm_accent</item>
         <item name="colorOnPrimary">@color/white</item>
         <!-- Fallback values kalau Material3 attrs tidak ada -->
         <item name="selectableItemBackgroundBorderless">

@@ -12,9 +12,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.ColorRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -27,10 +29,12 @@ import java.util.concurrent.TimeUnit
 class MainActivity : AppCompatActivity() {
 
     private lateinit var tvRootStatus: TextView
+    private lateinit var tvRootHint: TextView
     private lateinit var tvStatus: TextView
+    private lateinit var viewRootDot: View
+    private lateinit var viewStatusDot: View
     private lateinit var btnStartOverlay: Button
     private lateinit var btnCheckRoot: Button
-    private lateinit var btnStopOverlay: Button
 
     private var isRootGranted = false
     private val rootExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
@@ -44,26 +48,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun color(@ColorRes id: Int) = ContextCompat.getColor(this, id)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (!AppSession.isLoggedIn) {
+            val intent = Intent(this, LoginActivity::class.java)
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            startActivity(intent)
+            finish()
+            return
+        }
+
         setContentView(R.layout.activity_main)
+        applyDarkSystemBars()
 
         tvRootStatus = findViewById(R.id.tvRootStatus)
+        tvRootHint = findViewById(R.id.tvRootHint)
         tvStatus = findViewById(R.id.tvStatus)
+        viewRootDot = findViewById(R.id.viewRootDot)
+        viewStatusDot = findViewById(R.id.viewStatusDot)
         btnStartOverlay = findViewById(R.id.btnStartOverlay)
         btnCheckRoot = findViewById(R.id.btnCheckRoot)
-        btnStopOverlay = findViewById(R.id.btnStopOverlay)
 
         btnStartOverlay.setOnClickListener {
-            startOverlayService()
+            if (OverlayService.isRunning) {
+                stopOverlayService()
+            } else {
+                startOverlayService()
+            }
         }
 
         btnCheckRoot.setOnClickListener {
             checkRootAccess()
         }
 
-        btnStopOverlay.setOnClickListener {
-            stopOverlayService()
+        // Animasi masuk bertahap (nggak diulang saat rotate)
+        if (savedInstanceState == null) {
+            findViewById<View>(R.id.headerRow).fadeSlideIn(0)
+            findViewById<View>(R.id.cardStatus).fadeSlideIn(80)
+            btnStartOverlay.fadeSlideIn(160)
+            btnCheckRoot.fadeSlideIn(220)
         }
 
         checkNotificationPermission()
@@ -98,14 +124,20 @@ class MainActivity : AppCompatActivity() {
             e.printStackTrace()
         }
         uiHandler.removeCallbacksAndMessages(null)
+        // Hentikan animasi dot yang berkedip (guard: view belum ada kalau redirect ke login)
+        if (::viewRootDot.isInitialized) viewRootDot.stopPulse()
+        if (::viewStatusDot.isInitialized) viewStatusDot.stopPulse()
         super.onDestroy()
     }
 
     private fun checkRootAccess() {
-        tvRootStatus.text = "Root Status: Checking..."
-        tvRootStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_orange_light))
+        tvRootStatus.text = "Checking…"
+        tvRootStatus.setTextColor(color(R.color.hm_warning))
+        viewRootDot.setDot(color(R.color.hm_warning), pulse = true)
+        tvRootHint.visibility = View.GONE
         btnStartOverlay.isEnabled = false
-        btnStartOverlay.alpha = 0.5f
+        btnCheckRoot.isEnabled = false
+        btnCheckRoot.text = "CHECKING…"
 
         rootExecutor.execute {
             var granted = false
@@ -134,21 +166,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateRootStatusUI() {
+        btnCheckRoot.isEnabled = true
+        btnCheckRoot.text = "RE-CHECK ROOT"
+
         if (isRootGranted) {
-            tvRootStatus.text = "Root Status: GRANTED (uid=0)"
-            tvRootStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_light))
+            tvRootStatus.text = "Granted (uid=0)"
+            tvRootStatus.setTextColor(color(R.color.hm_success))
+            viewRootDot.setDot(color(R.color.hm_success), pulse = false)
+            tvRootHint.visibility = View.GONE
             btnStartOverlay.isEnabled = true
-            btnStartOverlay.alpha = 1.0f
         } else {
-            tvRootStatus.text = "Root Status: NOT GRANTED (Grant in APatch!)"
-            tvRootStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_light))
+            tvRootStatus.text = "Not granted"
+            tvRootStatus.setTextColor(color(R.color.hm_error))
+            viewRootDot.setDot(color(R.color.hm_error), pulse = false)
+            tvRootHint.visibility = View.VISIBLE
             btnStartOverlay.isEnabled = false
-            btnStartOverlay.alpha = 0.5f
-            Toast.makeText(
-                this,
-                "Akses root (APatch) belum diberikan. Silakan grant root di APatch lalu tekan RE-CHECK ROOT.",
-                Toast.LENGTH_LONG
-            ).show()
         }
     }
 
@@ -180,10 +212,9 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.startForegroundService(this, serviceIntent)
 
         // Immediate UI synchronization
-        tvStatus.text = "Status: OVERLAY ACTIVE"
-        tvStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_light))
+        renderOverlayState(active = true)
 
-        // Delay 3 seconds then launch game com.mirzadev.gameil2cpp via root su (bypassing SELinux / package visibility)
+        // Delay 3 seconds then launch game com.dts.freefiremax via root su (bypassing SELinux / package visibility)
         uiHandler.postDelayed({
             rootExecutor.execute {
                 try {
@@ -213,8 +244,7 @@ class MainActivity : AppCompatActivity() {
         stopService(serviceIntent)
 
         // Immediate UI synchronization
-        tvStatus.text = "Status: OVERLAY INACTIVE"
-        tvStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_light))
+        renderOverlayState(active = false)
     }
 
     private fun checkNotificationPermission() {
@@ -234,12 +264,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateStatusUI() {
-        if (OverlayService.isRunning) {
-            tvStatus.text = "Status: OVERLAY ACTIVE"
-            tvStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_light))
+        renderOverlayState(OverlayService.isRunning)
+    }
+
+    private fun renderOverlayState(active: Boolean) {
+        if (active) {
+            tvStatus.text = "Active"
+            tvStatus.setTextColor(color(R.color.hm_success))
+            viewStatusDot.setDot(color(R.color.hm_success), pulse = true)
+            btnStartOverlay.text = "STOP OVERLAY"
+            btnStartOverlay.setBackgroundResource(R.drawable.bg_btn_danger)
         } else {
-            tvStatus.text = "Status: OVERLAY INACTIVE"
-            tvStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_light))
+            tvStatus.text = "Inactive"
+            tvStatus.setTextColor(color(R.color.hm_text_secondary))
+            viewStatusDot.setDot(color(R.color.hm_idle), pulse = false)
+            btnStartOverlay.text = "START OVERLAY"
+            btnStartOverlay.setBackgroundResource(R.drawable.bg_btn_primary)
         }
     }
 }

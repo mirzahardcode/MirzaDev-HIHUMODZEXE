@@ -1,10 +1,16 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("hihu_engine")
 
-add_library(
+add_executable(
     hihu_engine
-    SHARED
     hihu_engine.cpp
+)
+
+set_target_properties(
+    hihu_engine
+    PROPERTIES
+    PREFIX "lib"
+    SUFFIX ".so"
 )
 
 find_library(

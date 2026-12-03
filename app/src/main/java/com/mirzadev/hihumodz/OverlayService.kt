@@ -4,7 +4,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
@@ -26,7 +25,10 @@ import android.widget.Toast
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.NotificationCompat
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
+import java.util.Locale
+import java.util.zip.ZipFile
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -46,9 +48,11 @@ class OverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var bubbleView: View
     private lateinit var panelView: View
+    private lateinit var espOverlayView: EspOverlayView
 
     private lateinit var bubbleParams: WindowManager.LayoutParams
     private lateinit var panelParams: WindowManager.LayoutParams
+    private lateinit var espParams: WindowManager.LayoutParams
 
     private var touchSlop: Int = 0
     private var isPanelOpen = false
@@ -61,15 +65,12 @@ class OverlayService : Service() {
     private var isDestroying = false
     private var lastDebugLogMs = 0L
     private var lastDebugSnapshot = ""
+    private var targetPackageName: String = "com.dts.freefiremax"
 
     private val uiHandler = Handler(Looper.getMainLooper())
 
-    // 3 ESP Switch state holders for Tahap 3
-    var enableHitbox = false
-        private set
-    var enableLine = false
-        private set
-    var enableBone = false
+    // Active ESP Line Switch State
+    var enableLine = true
         private set
 
     // Panel UI View References
@@ -80,11 +81,19 @@ class OverlayService : Service() {
     private lateinit var tvTargetXY: TextView
     private lateinit var tvTargetDist: TextView
     private lateinit var switchEngine: SwitchCompat
-    private lateinit var switchHitbox: SwitchCompat
     private lateinit var switchLine: SwitchCompat
-    private lateinit var switchBone: SwitchCompat
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.getStringExtra("TARGET_PACKAGE")?.let { pkg ->
+            if (pkg.isNotBlank()) {
+                targetPackageName = pkg
+                Log.d("EngineService", "Configured target package via Intent: $targetPackageName")
+            }
+        }
+        return START_STICKY
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -99,10 +108,58 @@ class OverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         touchSlop = ViewConfiguration.get(this).scaledTouchSlop
 
+        initEspOverlay()
         initBubbleView()
         initPanelView()
 
         showBubble()
+    }
+
+    private fun initEspOverlay() {
+        espOverlayView = EspOverlayView(this)
+
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        espParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            espParams.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+
+    private fun addEspOverlayView() {
+        try {
+            if (::espOverlayView.isInitialized && espOverlayView.parent == null) {
+                windowManager.addView(espOverlayView, espParams)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    private fun removeEspOverlayView() {
+        try {
+            if (::espOverlayView.isInitialized && espOverlayView.parent != null) {
+                windowManager.removeView(espOverlayView)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     private fun themedInflater(): LayoutInflater {
@@ -202,9 +259,9 @@ class OverlayService : Service() {
         tvTargetDist = panelView.findViewById(R.id.tvTargetDist)
 
         switchEngine = panelView.findViewById(R.id.switchEnableEngine)
-        switchHitbox = panelView.findViewById(R.id.switchEspHitbox)
         switchLine = panelView.findViewById(R.id.switchEspLine)
-        switchBone = panelView.findViewById(R.id.switchEspBone)
+
+        clearTargetDisplay("IDLE", 0xFFAAAAAA.toInt())
 
         setupDragAndClick(headerView, panelParams, isHeader = true) {}
 
@@ -214,19 +271,13 @@ class OverlayService : Service() {
 
         setupEngineSwitchListener()
 
-        switchHitbox.setOnCheckedChangeListener { _, isChecked ->
-            enableHitbox = isChecked
-            logToggles()
-        }
-
+        enableLine = switchLine.isChecked
         switchLine.setOnCheckedChangeListener { _, isChecked ->
             enableLine = isChecked
             logToggles()
-        }
-
-        switchBone.setOnCheckedChangeListener { _, isChecked ->
-            enableBone = isChecked
-            logToggles()
+            if (!isChecked && ::espOverlayView.isInitialized) {
+                espOverlayView.clearTarget()
+            }
         }
     }
 
@@ -245,8 +296,36 @@ class OverlayService : Service() {
     private fun logToggles() {
         Log.d(
             "OverlayToggles",
-            "engine=${switchEngine.isChecked}, hitbox=$enableHitbox, line=$enableLine, bone=$enableBone"
+            "engine=${switchEngine.isChecked}, line=$enableLine"
         )
+    }
+
+    private fun detectRunningGamePackage(): String {
+        val candidates = listOf(
+            targetPackageName,
+            "com.dts.freefiremax",
+            "com.dts.freefireth",
+            "com.mirzadev.gameil2cpp"
+        ).distinct()
+
+        for (pkg in candidates) {
+            if (pkg.isBlank()) continue
+            try {
+                val proc = ProcessBuilder("su", "-c", "pidof $pkg").start()
+                val reader = BufferedReader(InputStreamReader(proc.inputStream))
+                val pidLine = reader.readLine()
+                proc.waitFor()
+                if (!pidLine.isNullOrBlank() && pidLine.trim().split(Regex("\\s+")).any { it.all { c -> c.isDigit() } }) {
+                    val foundPkg = pkg.trim()
+                    Log.d("EngineService", "EngineService: detected running target package '$foundPkg'")
+                    return foundPkg
+                }
+            } catch (e: Exception) {
+                Log.w("EngineService", "Error checking pidof for $pkg", e)
+            }
+        }
+        Log.d("EngineService", "EngineService: using fallback target package '$targetPackageName'")
+        return targetPackageName
     }
 
     private fun startEngine() {
@@ -262,18 +341,81 @@ class OverlayService : Service() {
         }
 
         readExecutor?.execute {
-            Log.d("EngineService", "EngineService: spawning...")
+            Log.d("EngineService", "EngineService: extracting & spawning native engine...")
             try {
-                val testProc = ProcessBuilder("su", "-c", "test -x /data/local/tmp/hihu_engine").start()
+                val appEngineFile = File(filesDir, "hihu_engine")
+                var extracted = false
+
+                val sourceFile = File(applicationInfo.nativeLibraryDir, "libhihu_engine.so")
+                if (sourceFile.exists()) {
+                    try {
+                        sourceFile.copyTo(appEngineFile, overwrite = true)
+                        Log.d("EngineService", "EngineService: copied ${sourceFile.length()} bytes from nativeLibraryDir to app filesDir")
+                        extracted = true
+                    } catch (e: Exception) {
+                        Log.e("EngineService", "Failed to copy libhihu_engine.so from nativeLibraryDir", e)
+                    }
+                }
+
+                if (!extracted) {
+                    val apkFile = File(applicationInfo.sourceDir)
+                    if (apkFile.exists()) {
+                        try {
+                            ZipFile(apkFile).use { zip ->
+                                val entries = zip.entries()
+                                while (entries.hasMoreElements()) {
+                                    val entry = entries.nextElement()
+                                    if (entry.name.endsWith("libhihu_engine.so")) {
+                                        zip.getInputStream(entry).use { input ->
+                                            appEngineFile.outputStream().use { output ->
+                                                input.copyTo(output)
+                                            }
+                                        }
+                                        Log.d("EngineService", "EngineService: extracted ${entry.name} (${appEngineFile.length()} bytes) from APK sourceDir to app filesDir")
+                                        extracted = true
+                                        break
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.e("EngineService", "Failed to extract libhihu_engine.so from APK zip to app filesDir", e)
+                        }
+                    }
+                }
+
+                if (!extracted) {
+                    val testFile = File("/data/local/tmp/test")
+                    if (testFile.exists() && testFile.canRead()) {
+                        try {
+                            testFile.copyTo(appEngineFile, overwrite = true)
+                            Log.d("EngineService", "EngineService: copied /data/local/tmp/test to app filesDir")
+                            extracted = true
+                        } catch (e: Exception) {
+                            Log.e("EngineService", "Failed to copy /data/local/tmp/test to app filesDir", e)
+                        }
+                    }
+                }
+
+                if (!extracted && !appEngineFile.exists()) {
+                    Log.e("EngineService", "EngineService: native library libhihu_engine.so not found anywhere!")
+                }
+
+                val copyCmd = "pkill -9 hihu_engine; cp -f ${appEngineFile.absolutePath} /data/local/tmp/hihu_engine && chmod 755 /data/local/tmp/hihu_engine"
+                val cpProc = ProcessBuilder("su", "-c", copyCmd).start()
+                val cpExit = cpProc.waitFor()
+                Log.d("EngineService", "EngineService: root copy & chmod exit code=$cpExit")
+
+                val enginePath = "/data/local/tmp/hihu_engine"
+                val testProc = ProcessBuilder("su", "-c", "test -x $enginePath").start()
                 val testExit = testProc.waitFor()
                 if (testExit != 0) {
-                    Log.e("EngineService", "Root denied or /data/local/tmp/hihu_engine missing (exit=$testExit)")
+                    Log.e("EngineService", "Root denied or $enginePath missing/not executable (exit=$testExit)")
                     uiHandler.post {
-                        updateEngineStatus("ERROR (Root/Binary missing)", 0xFFFF5252.toInt())
+                        updateEngineStatus("ERROR (Binary missing)", 0xFFFF5252.toInt())
                         updateDataState("ERROR", 0xFFFF5252.toInt())
                         Toast.makeText(
                             this@OverlayService,
-                            "Root access denied atau binary tidak ditemukan di /data/local/tmp/hihu_engine",
+                            "Gagal mengekstrak atau mengeksekusi engine native dari APK",
                             Toast.LENGTH_LONG
                         ).show()
                         uncheckEngineSwitch()
@@ -281,7 +423,8 @@ class OverlayService : Service() {
                     return@execute
                 }
 
-                val pb = ProcessBuilder("su", "-c", "/data/local/tmp/hihu_engine")
+                val targetPkg = detectRunningGamePackage()
+                val pb = ProcessBuilder("su", "-c", "$enginePath $targetPkg")
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
                 engineProcess = proc
@@ -289,11 +432,12 @@ class OverlayService : Service() {
                 manualStop = false
 
                 val pidString = getProcessPid(proc)
-                Log.d("EngineService", "EngineService: process started pid=$pidString")
+                Log.d("EngineService", "EngineService: process started PID=$pidString cmd='$enginePath $targetPkg'")
 
                 uiHandler.post {
                     updateEngineStatus("RUNNING", 0xFF4CAF50.toInt())
-                    updateDataState("WAITING", 0xFFFFD54F.toInt())
+                    clearTargetDisplay("WAITING", 0xFFFFD54F.toInt())
+                    addEspOverlayView()
                 }
 
                 runReadLoop(proc)
@@ -305,7 +449,7 @@ class OverlayService : Service() {
                     updateDataState("ERROR", 0xFFFF5252.toInt())
                     Toast.makeText(
                         this@OverlayService,
-                        "Root access denied atau binary tidak ditemukan di /data/local/tmp/hihu_engine",
+                        "Engine error: ${e.message}",
                         Toast.LENGTH_LONG
                     ).show()
                     uncheckEngineSwitch()
@@ -316,9 +460,15 @@ class OverlayService : Service() {
 
     private fun runReadLoop(process: Process) {
         try {
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
+            val reader = BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8))
+            Log.d("EngineService", "EngineService: starting stdout read loop...")
             while (isEngineRunning.get()) {
-                val line = reader.readLine() ?: break
+                val line = reader.readLine()
+                if (line == null) {
+                    Log.w("EngineService", "EngineService: EOF reached on stdout")
+                    break
+                }
+                Log.d("EngineData", "RAW STDOUT: $line")
                 uiHandler.post {
                     parseAndDisplay(line)
                 }
@@ -341,20 +491,26 @@ class OverlayService : Service() {
     }
 
     private fun parseAndDisplay(line: String) {
-        val fields = line.split("|")
-        if (fields.size < 6) {
-            Log.w("EngineService", "Invalid engine line fields size: ${fields.size} | raw='$line'")
+        if (line.isBlank()) {
+            clearTargetDisplay("WAITING", 0xFFFFD54F.toInt())
             return
         }
 
-        val rawName = fields[0]
-        val hp = fields[1]
-        val sx = fields[2].toFloatOrNull()
-        val sy = fields[3].toFloatOrNull()
-        val z = fields[4].toFloatOrNull() ?: 0f
-        val dist = fields[5].toFloatOrNull()
+        val fields = line.split("|")
+        if (fields.size < 6) {
+            Log.w("EngineData", "Invalid engine line fields size: ${fields.size} | raw='$line'")
+            clearTargetDisplay("WAITING", 0xFFFFD54F.toInt())
+            return
+        }
 
-        if (rawName == "WAITING" || sx == null || sy == null || sx == -1f) {
+        val rawName = fields[0].trim()
+        val hpStr = fields[1].trim()
+        val sxStr = fields[2].trim()
+        val syStr = fields[3].trim()
+        val zStr = fields[4].trim()
+        val distStr = fields[5].trim()
+
+        if (rawName == "WAITING" || rawName.startsWith("WAITING")) {
             clearTargetDisplay("WAITING", 0xFFFFD54F.toInt())
             logDebugThrottled("state=WAITING")
             return
@@ -362,22 +518,45 @@ class OverlayService : Service() {
 
         val sanitizedName = rawName.replace(Regex("[\\p{C}]"), "").take(32)
         val displayName = if (sanitizedName.isEmpty()) "UNKNOWN" else sanitizedName
-        val hpInt = hp.toIntOrNull()
-        val isZeroXY = (sx == 0f && sy == 0f)
-        val hasValidHp = (hpInt != null && hpInt > 0)
+        val hpInt = hpStr.toIntOrNull()
+        val distVal = distStr.toFloatOrNull()
 
         tvTargetName.text = displayName
-        tvTargetHp.text = if (hpInt != null) hpInt.toString() else hp
-        tvTargetXY.text = "%.1f, %.1f".format(sx, sy)
-        tvTargetDist.text = "%.1fm".format(dist ?: 0f)
+        tvTargetHp.text = hpInt?.toString() ?: if (hpStr.isNotEmpty()) hpStr else "-"
+        tvTargetDist.text = if (distVal != null) String.format(Locale.US, "%.1fm", distVal) else if (distStr.isNotEmpty() && distStr != "0.00") "${distStr}m" else "-"
 
-        when {
-            isZeroXY -> updateDataState("NO_W2S", 0xFFFFB74D.toInt())
-            !hasValidHp -> updateDataState("HP_0?", 0xFFFF5252.toInt())
-            else -> updateDataState("VALID", 0xFF4CAF50.toInt())
+        if (sxStr == "NO_CAM" || syStr == "NO_CAM") {
+            tvTargetXY.text = "NO_CAM"
+            updateDataState("NO_CAM", 0xFFFFB74D.toInt())
+            if (::espOverlayView.isInitialized) {
+                espOverlayView.clearTarget()
+            }
+        } else {
+            val sx = sxStr.toFloatOrNull()
+            val sy = syStr.toFloatOrNull()
+            if (sx != null && sy != null && sx >= 0f && sy >= 0f) {
+                tvTargetXY.text = String.format(Locale.US, "%.1f, %.1f", sx, sy)
+                updateDataState("VALID", 0xFF4CAF50.toInt())
+
+                if (enableLine && ::espOverlayView.isInitialized) {
+                    espOverlayView.updateTarget(sx, sy, true)
+                } else if (::espOverlayView.isInitialized) {
+                    espOverlayView.clearTarget()
+                }
+            } else {
+                tvTargetXY.text = "-"
+                updateDataState("VALID", 0xFF4CAF50.toInt())
+                if (::espOverlayView.isInitialized) {
+                    espOverlayView.clearTarget()
+                }
+            }
         }
 
-        logDebugThrottled("name=$displayName hp=$hp sx=${"%.1f".format(sx)} sy=${"%.1f".format(sy)} z=${"%.1f".format(z)} dist=${"%.1f".format(dist ?: 0f)}")
+        Log.d(
+            "EngineData",
+            "PARSED TARGET -> Name: $displayName | HP: ${tvTargetHp.text} | XY: ${tvTargetXY.text} | Dist: ${tvTargetDist.text}"
+        )
+        logDebugThrottled("name=$displayName hp=$hpStr sx=$sxStr sy=$syStr z=$zStr dist=$distStr")
     }
 
     private fun logDebugThrottled(snapshot: String) {
@@ -389,13 +568,16 @@ class OverlayService : Service() {
         }
     }
 
-    private fun clearTargetDisplay(stateLabel: String = "IDLE", stateColor: Int = 0xFFAAAAAA.toInt()) {
+    private fun clearTargetDisplay(stateLabel: String = "WAITING", stateColor: Int = 0xFFFFD54F.toInt()) {
         if (::tvTargetName.isInitialized) {
-            tvTargetName.text = "—"
-            tvTargetHp.text = "—"
-            tvTargetXY.text = "—"
-            tvTargetDist.text = "—"
+            tvTargetName.text = "-"
+            tvTargetHp.text = "-"
+            tvTargetXY.text = "-"
+            tvTargetDist.text = "-"
             updateDataState(stateLabel, stateColor)
+        }
+        if (::espOverlayView.isInitialized) {
+            espOverlayView.clearTarget()
         }
     }
 
@@ -407,9 +589,12 @@ class OverlayService : Service() {
     }
 
     private fun onEngineTerminated(exitCode: Int) {
+        uiHandler.post {
+            removeEspOverlayView()
+        }
         if (manualStop) {
             updateEngineStatus("STOPPED", 0xFFAAAAAA.toInt())
-            clearTargetDisplay("IDLE", 0xFFAAAAAA.toInt())
+            clearTargetDisplay("STOPPED", 0xFFAAAAAA.toInt())
         } else {
             Log.e("EngineService", "Engine process terminated unexpectedly with code $exitCode")
             isEngineRunning.set(false)
@@ -446,8 +631,11 @@ class OverlayService : Service() {
             Log.d("EngineService", "EngineService: stopped")
         }
 
-        updateEngineStatus("STOPPED", 0xFFAAAAAA.toInt())
-        clearTargetDisplay("IDLE", 0xFFAAAAAA.toInt())
+        uiHandler.post {
+            removeEspOverlayView()
+            updateEngineStatus("STOPPED", 0xFFAAAAAA.toInt())
+            clearTargetDisplay("IDLE", 0xFFAAAAAA.toInt())
+        }
     }
 
     private fun uncheckEngineSwitch() {
@@ -482,58 +670,62 @@ class OverlayService : Service() {
         isHeader: Boolean = false,
         onClickAction: () -> Unit
     ) {
-        targetTouchView.setOnTouchListener(object : View.OnTouchListener {
-            private var initialX = 0
-            private var initialY = 0
-            private var initialTouchX = 0f
-            private var initialTouchY = 0f
-            private var isDragging = false
+        try {
+            targetTouchView.setOnTouchListener(object : View.OnTouchListener {
+                private var initialX = 0
+                private var initialY = 0
+                private var initialTouchX = 0f
+                private var initialTouchY = 0f
+                private var isDragging = false
 
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = params.x
-                        initialY = params.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        isDragging = false
-                        return true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - initialTouchX).toInt()
-                        val dy = (event.rawY - initialTouchY).toInt()
-
-                        if (hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
-                            isDragging = true
+                override fun onTouch(v: View, event: MotionEvent): Boolean {
+                    when (event.action) {
+                        MotionEvent.ACTION_DOWN -> {
+                            initialX = params.x
+                            initialY = params.y
+                            initialTouchX = event.rawX
+                            initialTouchY = event.rawY
+                            isDragging = false
+                            return true
                         }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = (event.rawX - initialTouchX).toInt()
+                            val dy = (event.rawY - initialTouchY).toInt()
 
-                        if (isDragging) {
-                            params.x = initialX + dx
-                            params.y = initialY + dy
-                            val targetView = if (isPanelOpen) panelView else bubbleView
-                            try {
-                                if (targetView.parent != null) {
-                                    windowManager.updateViewLayout(targetView, params)
+                            if (hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+                                isDragging = true
+                            }
+
+                            if (isDragging) {
+                                params.x = initialX + dx
+                                params.y = initialY + dy
+                                val targetView = if (isPanelOpen) panelView else bubbleView
+                                try {
+                                    if (targetView.parent != null) {
+                                        windowManager.updateViewLayout(targetView, params)
+                                    }
+                                } catch (e: Exception) {
+                                    e.printStackTrace()
                                 }
-                            } catch (e: Exception) {
-                                e.printStackTrace()
                             }
+                            return true
                         }
-                        return true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (!isDragging) {
-                            if (!isHeader) {
-                                v.performClick()
+                        MotionEvent.ACTION_UP -> {
+                            if (!isDragging) {
+                                if (!isHeader) {
+                                    v.performClick()
+                                }
+                                onClickAction()
                             }
-                            onClickAction()
+                            return true
                         }
-                        return true
                     }
+                    return false
                 }
-                return false
-            }
-        })
+            })
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     private fun showBubble() {
@@ -561,6 +753,9 @@ class OverlayService : Service() {
         isPanelOpen = true
         panelParams.x = bubbleParams.x
         panelParams.y = bubbleParams.y
+
+        switchEngine = panelView.findViewById(R.id.switchEnableEngine)
+        switchLine = panelView.findViewById(R.id.switchEspLine)
 
         try {
             if (bubbleView.parent != null) {
@@ -631,8 +826,8 @@ class OverlayService : Service() {
         uiHandler.removeCallbacksAndMessages(null)
 
         super.onDestroy()
-        isRunning = false
-        notifyStatusChange()
+
+        removeEspOverlayView()
 
         try {
             if (bubbleView.parent != null) {

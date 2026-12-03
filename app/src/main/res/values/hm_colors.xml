@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hm_bg_top">#0B100F</color>
+    <color name="hm_bg_bottom">#17211D</color>
+    <color name="hm_surface">#151E1A</color>
+    <color name="hm_surface_alt">#202B25</color>
+    <color name="hm_stroke">#34433B</color>
+    <color name="hm_accent">#38D9A5</color>
+    <color name="hm_accent_end">#96EAC0</color>
+    <color name="hm_success">#3DDC84</color>
+    <color name="hm_warning">#FFB300</color>
+    <color name="hm_error">#FF5C6C</color>
+    <color name="hm_error_end">#D93A4A</color>
+    <color name="hm_idle">#78877F</color>
+    <color name="hm_disabled">#29342E</color>
+    <color name="hm_text_primary">#F2F7F4</color>
+    <color name="hm_text_secondary">#A2AFA7</color>
+</resources>

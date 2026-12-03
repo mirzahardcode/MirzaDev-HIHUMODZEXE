@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">HIHU MODZ EXE</string>
+    <string name="app_name">HIHUMODZ EXE</string>
+    <string name="login_title"><font color="#00E5FF">HIHU</font>MODZ EXE</string>
 </resources>

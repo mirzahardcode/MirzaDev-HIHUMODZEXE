@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="oval">
-    <solid android:color="#CC1976D2" />
+    <solid android:color="#CC168F70" />
     <stroke
         android:width="2dp"
-        android:color="#FF64B5F6" />
+        android:color="#FF96EAC0" />
 </shape>
