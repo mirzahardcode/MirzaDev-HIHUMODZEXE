@@ -214,6 +214,19 @@ class MainActivity : AppCompatActivity() {
         // Immediate UI synchronization
         renderOverlayState(active = true)
 
+        // Show countdown Toasts during the 3-second delay
+        val totalCountdownSeconds = 3
+        for (sec in totalCountdownSeconds downTo 1) {
+            val delayMs = (totalCountdownSeconds - sec) * 1000L
+            uiHandler.postDelayed({
+                Toast.makeText(
+                    this@MainActivity,
+                    "GAME AKAN DIMULAI $sec detik",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }, delayMs)
+        }
+
         // Delay 3 seconds then launch game com.dts.freefiremax via root su (bypassing SELinux / package visibility)
         uiHandler.postDelayed({
             rootExecutor.execute {

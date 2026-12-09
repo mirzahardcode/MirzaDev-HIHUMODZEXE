@@ -13,3 +13,22 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Native engine binary hasil build manual clang++ (jangan masuk repo)
+/hihu
+/hihu*.o
+*.o
+
+# Dump/lib game besar (jangan di GitHub; ambil dari device sendiri)
+/libil2cpp.so
+/global-metadata.dat
+
+# Folder IDE lokal
+/.idea/
+
+# Sisa scanner/cek dan artefak sementara di root proyek
+/.git-rewrite/
+/test
+/test1
+/test2
+/hihu.mp3

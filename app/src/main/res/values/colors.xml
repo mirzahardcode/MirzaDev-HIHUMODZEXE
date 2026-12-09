@@ -9,4 +9,5 @@
     <color name="white">#FFFFFFFF</color>
     <color name="dark_bg">#FF121212</color>
     <color name="panel_bg">#EE1E1E1E</color>
+    <color name="scrollbar_thumb">#5538D9A5</color>
 </resources>
