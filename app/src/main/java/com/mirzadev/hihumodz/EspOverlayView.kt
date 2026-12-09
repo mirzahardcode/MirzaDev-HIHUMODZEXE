@@ -96,30 +96,20 @@ class EspOverlayView @JvmOverloads constructor(
     private var espNameEnabled = false
     private var espSkeletonEnabled = true
 
-    // Koneksi pasangan indeks tulang terverifikasi dari log scanner game
+    // Koneksi pasangan indeks tulang terverifikasi dari log scanner game (11 tulang terdeteksi)
     private val connections = arrayOf(
-        intArrayOf(26, 30),   // Kepala -> Leher Bawah
-        intArrayOf(30, 35),   // Leher -> Tenggorokan/Dada Atas
+        intArrayOf(26, 30),   // Kepala -> Leher
+        intArrayOf(30, 35),   // Leher -> Dada Atas
         intArrayOf(35, 16),   // Dada Atas -> Pusat Dada
-        intArrayOf(16, 17),   // Dada -> Perut Atas
-        intArrayOf(17, 19),   // Perut -> Pinggang Atas
+        intArrayOf(16, 17),   // Pusat Dada -> Perut
+        intArrayOf(17, 19),   // Perut -> Pinggang
         intArrayOf(19, 21),   // Pinggang -> Panggul
 
-        intArrayOf(35, 28),   // Dada -> Bahu Kiri
-        intArrayOf(28, 29),   // Bahu Kiri -> Siku Kiri
-        intArrayOf(29, 31),   // Siku Kiri -> Tangan Kiri
-
-        intArrayOf(35, 34),   // Dada -> Bahu Kanan
-        intArrayOf(34, 36),   // Bahu Kanan -> Siku Kanan
-        intArrayOf(36, 38),   // Siku Kanan -> Tangan Kanan
+        intArrayOf(35, 28),   // Dada Atas -> Bahu Kiri
+        intArrayOf(35, 34),   // Dada Atas -> Bahu Kanan
 
         intArrayOf(21, 37),   // Panggul -> Paha Kiri
-        intArrayOf(37, 40),   // Paha Kiri -> Betis/Lutut Kiri
-        intArrayOf(40, 41),   // Betis Kiri -> Kaki Kiri
-
-        intArrayOf(21, 39),   // Panggul -> Paha Kanan
-        intArrayOf(39, 42),   // Paha Kanan -> Betis/Lutut Kanan
-        intArrayOf(42, 43)    // Betis Kanan -> Kaki Kanan
+        intArrayOf(21, 39)    // Panggul -> Paha Kanan
     )
 
     // --- AimLine state (musuh terdekat, 1 target) ---

@@ -489,8 +489,8 @@ bool try_get_bone_transforms(int pid, uintptr_t ent, const Vector3& e_base,
 
     // =========================================================================
     // 3. FALLBACK B: Posisi tulang proporsional relatif dari e_base
-    //    Memakai indeks koneksi EspOverlayView:
-    //    Spine: 26, 30, 35, 16, 17, 19, 21 | Bahu: 28, 34 | Pinggul: 37, 39
+    //    Memakai 11 indeks tulang terverifikasi dari game:
+    //    Spine: 26, 30, 35, 16, 17, 19, 21 | Bahu: 28, 34 | Panggul: 37, 39
     // =========================================================================
     struct RelBone { int idx; float dx; float dy; };
     static const RelBone kRelBones[] = {
@@ -498,21 +498,13 @@ bool try_get_bone_transforms(int pid, uintptr_t ent, const Vector3& e_base,
         {30,  0.00f, 1.48f}, // Leher
         {35,  0.00f, 1.32f}, // Dada Atas
         {28, -0.24f, 1.32f}, // Bahu Kiri
-        {29, -0.29f, 1.06f}, // Siku Kiri
-        {31, -0.32f, 0.82f}, // Tangan Kiri
         {34,  0.24f, 1.32f}, // Bahu Kanan
-        {36,  0.29f, 1.06f}, // Siku Kanan
-        {38,  0.32f, 0.82f}, // Tangan Kanan
         {16,  0.00f, 1.15f}, // Pusat Dada
         {17,  0.00f, 1.00f}, // Perut
         {19,  0.00f, 0.90f}, // Pinggang
         {21,  0.00f, 0.80f}, // Panggul
         {37, -0.16f, 0.78f}, // Paha Kiri
-        {40, -0.17f, 0.42f}, // Betis/Lutut Kiri
-        {41, -0.18f, 0.05f}, // Kaki Kiri
-        {39,  0.16f, 0.78f}, // Paha Kanan
-        {42,  0.17f, 0.42f}, // Betis/Lutut Kanan
-        {43,  0.18f, 0.05f}  // Kaki Kanan
+        {39,  0.16f, 0.78f}  // Paha Kanan
     };
     // Arah kanan kamera (baris ke-0 viewMatrix) agar lebar kiri-kanan selalu sejajar layar
     const float rx = view.m[0][0];
