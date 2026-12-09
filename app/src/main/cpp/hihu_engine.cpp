@@ -12,6 +12,7 @@
 #include <sys/uio.h>
 #include <unistd.h>
 #include <vector>
+#include <algorithm>
 #include <csignal>
 
 constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa872380;
@@ -23,7 +24,13 @@ struct Vector2 { float x, y; };
 struct Matrix4x4 { float m[4][4]; };
 struct EnemyInfo { std::string name; uint16_t health; Vector3 pos; Vector3 base; float distance; };
 
-inline bool is_valid_ptr(uintptr_t ptr) { return ptr >= MIN_USER_ADDR_64; }
+inline bool is_valid_ptr(uintptr_t ptr) {
+    return ptr >= MIN_USER_ADDR_64 &&
+           (ptr >> 32) != 0x70000000ULL &&
+           ptr != 0x7000000038ULL &&
+           ptr != 0x7000000028ULL &&
+           ptr != 0x7000000018ULL;
+}
 
 bool read_bytes(int pid, uintptr_t remote_addr, void* local_buf, size_t size) {
     if (pid <= 0 || size == 0 || !is_valid_ptr(remote_addr) || local_buf == nullptr) return false;
@@ -110,7 +117,19 @@ bool try_get_player_hp(int pid, uintptr_t ent_ptr, uint16_t& out_hp) {
     return try_read(pid, rep0 + 0x18, out_hp);
 }
 
-// Batch 6: heuristik sederhana sebuah pointer mirip Transform managed (UnityEngine.Object).
+// Batch 6: identitas class Unity lewat Il2Cpp klass -> name pointer.
+static bool has_keyword(const std::string& cn, const char* kw) {
+    return cn.find(kw) != std::string::npos;
+}
+
+static bool bone_keyword_class(const std::string& cn) {
+    return has_keyword(cn, "Animator") || has_keyword(cn, "Animation") ||
+           has_keyword(cn, "Avatar")  || has_keyword(cn, "Renderer") ||
+           has_keyword(cn, "Bone")     || has_keyword(cn, "Skeleton") ||
+           has_keyword(cn, "Rig")      || has_keyword(cn, "Mesh") ||
+           has_keyword(cn, "Transform");
+}
+
 // Il2Cpp object: klass @0x0, m_CachedPtr (native) @0x10.
 static bool looks_like_transform_ptr(int pid, uintptr_t p) {
     if (!is_valid_ptr(p)) return false;
@@ -118,55 +137,128 @@ static bool looks_like_transform_ptr(int pid, uintptr_t p) {
     return is_valid_ptr(native);
 }
 
-// Batch 6: scanner array tulang (bone hierarchy).
-// Scan entitas Player dan transform root-nya di rentang 0x100..0x800 (step 8 byte, ARM64).
-// Dua bentuk yang dicari:
-//   A) Il2CppArray<Transform>: length @arr+0x10, elemen @arr+0x18
-//   B) Blok pointer native mentah (mis. data std::vector / native bone array)
-void ScanBones(int pid, uintptr_t ent_ptr) {
+// Elemen array tulang wajah benar-benar bertipe Transform, bukan sekadar pointer valid.
+static bool is_transform_element(int pid, uintptr_t el) {
+    if (!looks_like_transform_ptr(pid, el)) return false;
+    std::string cn = get_object_class_name(pid, el);
+    return cn == "Transform" || has_keyword(cn, "Transform");
+}
+
+// Batch 6: pemindai satu region objek.
+// A) Il2CppArray<Transform>: length @arr+0x10, elemen @arr+0x18 (wajah >=3 elemen Transform)
+// B) Blok pointer native: hanya dicetak kalau class-nya memang berkaitan tulang/renderer.
+static int scan_bone_region(int pid, uintptr_t base, const char* tag, uint64_t lo, uint64_t hi) {
+    if (!is_valid_ptr(base)) return 0;
+    int found = 0;
+
+    for (uint64_t off = lo; off <= hi; off += 8) {
+        uintptr_t arr = read_pointer(pid, base + off);
+        if (!is_valid_ptr(arr)) continue;
+
+        // A) Il2CppArray<Transform>: header length di +0x10, data mulai +0x18
+        int32_t len = 0;
+        if (try_read(pid, arr + 0x10, len) && len >= 2 && len <= 128) {
+            int tHits = 0, anyHits = 0;
+            const int probe = len < 24 ? len : 24;
+            for (int i = 0; i < probe; ++i) {
+                uintptr_t el = read_pointer(pid, arr + 0x18 + i * 8);
+                if (is_transform_element(pid, el)) ++tHits;
+                else if (looks_like_transform_ptr(pid, el)) ++anyHits;
+            }
+            if (tHits >= 3) {
+                std::printf("[BONE_SCAN] %s BONES Array Offset: 0x%lx | Owner: 0x%lx | Array Ptr: 0x%lx | Length: %d | transforms=%d anyPtr=%d\n",
+                            tag, (unsigned long)off, (unsigned long)base, (unsigned long)arr, len, tHits, anyHits);
+                std::fflush(stdout);
+                ++found;
+                continue;
+            }
+        }
+
+        // B) Blok pointer native: filter ketat berdasarkan nama class.
+        std::string cn = get_object_class_name(pid, arr);
+        if (bone_keyword_class(cn)) {
+            int hits = 0;
+            for (int i = 0; i < 16; ++i) {
+                uintptr_t el = read_pointer(pid, arr + i * 8);
+                if (looks_like_transform_ptr(pid, el)) ++hits;
+            }
+            if (hits >= 6) {
+                std::printf("[BONE_SCAN] %s Native Offset: 0x%lx | Owner: 0x%lx | Ptr: 0x%lx | hits=%d [%s]\n",
+                            tag, (unsigned long)off, (unsigned long)base, (unsigned long)arr, hits, cn.c_str());
+                std::fflush(stdout);
+                ++found;
+            }
+        }
+    }
+    return found;
+}
+
+// Batch 6: scanner array tulang. Root: ENT Player + TR m_CachedTransform.
+// Komponen berkualitas (Animator/Avatar/Renderer/Mesh/dst) didahulukan, dipindai,
+// lalu pointer keyword di dalamnya diikuti satu level lagi (NST).
+struct BoneObj { uintptr_t ptr; uint64_t off; std::string cls; int score; };
+
+int ScanBones(int pid, uintptr_t ent_ptr) {
+    int found = 0;
+
     uintptr_t roots[2]; int nRoots = 0;
     roots[nRoots++] = ent_ptr;
     uintptr_t transform_root = read_pointer(pid, ent_ptr + 0x58); // m_CachedTransform
     if (is_valid_ptr(transform_root)) roots[nRoots++] = transform_root;
 
     for (int b = 0; b < nRoots; ++b) {
-        const char* tag = (b == 0) ? "ENT" : "TR";
-        uintptr_t base = roots[b];
+        found += scan_bone_region(pid, roots[b], (b == 0) ? "ENT" : "TR", 0x100, 0x800);
+    }
 
-        for (uint64_t off = 0x100; off <= 0x800; off += 8) {
-            uintptr_t arr = read_pointer(pid, base + off);
-            if (!is_valid_ptr(arr)) continue;
+    // Kumpulkan objek komponen dari field entitas, beri skor keyword, utamakan yang relevan.
+    std::vector<BoneObj> comps;
+    for (uint64_t off = 0x100; off <= 0x800; off += 8) {
+        uintptr_t obj = read_pointer(pid, ent_ptr + off);
+        if (!is_valid_ptr(obj)) continue;
+        uintptr_t klass = read_pointer(pid, obj);
+        uintptr_t native = read_pointer(pid, obj + 0x10);
+        if (!is_valid_ptr(klass) || !is_valid_ptr(native)) continue;
+        std::string cls = get_object_class_name(pid, obj);
+        int score = 0;
+        if (bone_keyword_class(cls)) score = 1;
+        if (has_keyword(cls, "Animator"))  score += 3;
+        if (has_keyword(cls, "Avatar"))   score += 3;
+        if (has_keyword(cls, "Renderer"))  score += 2;
+        if (has_keyword(cls, "Mesh"))      score += 1;
+        comps.push_back(BoneObj{obj, off, cls, score});
+    }
+    std::stable_sort(comps.begin(), comps.end(),
+                     [](const BoneObj& a, const BoneObj& b) { return a.score > b.score; });
 
-            // A) Il2CppArray<Transform>: header length di +0x10, data mulai +0x18
-            int32_t len = 0;
-            if (try_read(pid, arr + 0x10, len) && len >= 2 && len <= 128) {
-                int hits = 0;
-                const int probe = len < 24 ? len : 24;
-                for (int i = 0; i < probe; ++i) {
-                    uintptr_t el = read_pointer(pid, arr + 0x18 + i * 8);
-                    if (looks_like_transform_ptr(pid, el)) ++hits;
-                }
-                if (hits >= 3) {
-                    std::printf("[BONE_SCAN] %s Candidate Offset: 0x%lx | Array Ptr: 0x%lx | Length: %d (managed array, hits=%d)\n",
-                                tag, (unsigned long)off, (unsigned long)arr, len, hits);
-                    std::fflush(stdout);
-                    continue;
-                }
-            }
+    int compScanned = 0, nestedScanned = 0;
+    for (size_t i = 0; i < comps.size() && compScanned < 10; ++i) {
+        const BoneObj& c = comps[i];
+        std::printf("[BONE_SCAN] CMP LIST ent+0x%lx cls=%s score=%d\n",
+                    (unsigned long)c.off, c.cls.empty() ? "?" : c.cls.c_str(), c.score);
+        std::fflush(stdout);
 
-            // B) Blok pointer native mentah: 16 slot pertama harus berisi pointer mirip Transform
-            int hits = 0;
-            for (int i = 0; i < 16; ++i) {
-                uintptr_t el = read_pointer(pid, arr + i * 8);
-                if (looks_like_transform_ptr(pid, el)) ++hits;
-            }
-            if (hits >= 4) {
-                std::printf("[BONE_SCAN] %s Candidate Offset: 0x%lx | Array Ptr: 0x%lx | Length: %d (native ptr block, hits=%d)\n",
-                            tag, (unsigned long)off, (unsigned long)arr, hits, hits);
-                std::fflush(stdout);
-            }
+        found += scan_bone_region(pid, c.ptr, "CMP", 0x00, 0x400);
+        ++compScanned;
+
+        // Depth 1: ikuti objek keyword di dalam komponen lalu pindai region-nya.
+        for (uint64_t f = 0x00; f <= 0x400; f += 8) {
+            if (nestedScanned >= 8) break;
+            uintptr_t sub = read_pointer(pid, c.ptr + f);
+            if (!is_valid_ptr(sub)) continue;
+            uintptr_t subKlass = read_pointer(pid, sub);
+            uintptr_t subNative = read_pointer(pid, sub + 0x10);
+            if (!is_valid_ptr(subKlass) || !is_valid_ptr(subNative)) continue;
+            std::string subCls = get_object_class_name(pid, sub);
+            if (!bone_keyword_class(subCls)) continue;
+            found += scan_bone_region(pid, sub, "NST", 0x00, 0x300);
+            ++nestedScanned;
         }
     }
+
+    std::printf("[BONE_SCAN] round done: roots=%d comps=%d nested=%d candidates=%d ent=0x%lx\n",
+                nRoots, compScanned, nestedScanned, found, (unsigned long)ent_ptr);
+    std::fflush(stdout);
+    return found;
 }
 
 // WorldToScreen: kolom-maju (column-major) sesuai layout matriks Unity.
@@ -198,6 +290,224 @@ bool WorldToScreen(const Vector3& pos, const Matrix4x4& view, const Matrix4x4& p
     return true;
 }
 
+struct BoneData {
+    int index;
+    Vector3 worldPos;
+    Vector2 screenPos;
+    bool visible;
+};
+
+// =====================================================
+// KONFIGURASI FINAL — HASIL DARI DISCOVERY SCANNER
+// =====================================================
+constexpr uintptr_t BONE_ARRAY_OFFSET    = 0x200; // di struktur nested
+constexpr uintptr_t BONE_POSITION_OFFSET = 0x90;  // Vector3 worldpos di tiap elemen tulang
+constexpr int BONE_COUNT                  = 33;
+
+// Helper: baca posisi dunia (Vector3) dari managed Transform* lewat m_CachedPtr (+0x10)
+static bool read_transform_world_pos(int pid, uintptr_t tr_managed, Vector3& out_pos) {
+    if (!is_valid_ptr(tr_managed)) return false;
+
+    // Managed UnityEngine.Object -> m_CachedPtr (native Transform*) ada di +0x10
+    uintptr_t tr_native = read_pointer(pid, tr_managed + 0x10);
+    if (!is_valid_ptr(tr_native)) tr_native = tr_managed;
+
+    uintptr_t mat_p = read_pointer(pid, tr_native + 0x38);
+    if (!is_valid_ptr(mat_p)) mat_p = tr_native;
+
+    static const uintptr_t pos_offsets[] = { 0x90, 0x88, 0xA0, 0x70 };
+    for (uintptr_t off : pos_offsets) {
+        Vector3 pos{};
+        if (try_read(pid, mat_p + off, pos) || try_read(pid, tr_native + off, pos)) {
+            if (std::isfinite(pos.x) && std::isfinite(pos.y) && std::isfinite(pos.z) &&
+                std::fabs(pos.x) < 10000.0f && std::fabs(pos.y) < 10000.0f && std::fabs(pos.z) < 10000.0f &&
+                !(pos.x == 0.0f && pos.y == 0.0f && pos.z == 0.0f)) {
+                out_pos = pos;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool try_get_bone_transforms(int pid, uintptr_t ent, const Vector3& e_base,
+                             const Matrix4x4& view, const Matrix4x4& proj,
+                             std::vector<BoneData>& out_bones) {
+    out_bones.clear();
+    if (!is_valid_ptr(ent)) return false;
+
+    static int boneDbgTick = 0;
+    const bool boneDbg = (boneDbgTick++ % 60 == 0);
+
+    // =========================================================================
+    // 1. RANTAI UTAMA: ent + 0x138 (UmaAvatarSimple) -> +0x28 (UMAData)
+    // =========================================================================
+    uintptr_t avatar_simple = read_pointer(pid, ent + 0x138);
+    uintptr_t uma_data = is_valid_ptr(avatar_simple) ? read_pointer(pid, avatar_simple + 0x28) : 0;
+    if (!is_valid_ptr(uma_data)) {
+        uma_data = read_pointer(pid, ent + 0x28);
+    }
+
+    if (is_valid_ptr(uma_data)) {
+        // 1A. Cek myRenderer (UMAData + 0x20) -> wajib dereference m_CachedPtr (+0x10)
+        //     Catatan: SkinnedMeshRenderer tidak punya field C# m_bones di +0x28;
+        //     +0x10 adalah pointer native C++ SkinnedMeshRenderer*.
+        uintptr_t my_renderer = read_pointer(pid, uma_data + 0x20);
+        if (is_valid_ptr(my_renderer)) {
+            uintptr_t native_renderer = read_pointer(pid, my_renderer + 0x10);
+            if (boneDbg) {
+                std::printf("[BONE_DBG] uma_data=0x%lx myRenderer=0x%lx nativeRenderer=0x%lx\n",
+                            (unsigned long)uma_data, (unsigned long)my_renderer, (unsigned long)native_renderer);
+                std::fflush(stdout);
+            }
+
+            // Probe blok pointer tulang di native SkinnedMeshRenderer jika tersedia
+            if (is_valid_ptr(native_renderer)) {
+                static const uintptr_t kNativeBoneArrayOffs[] = { 0x100, 0x108, 0x110, 0x118, 0x120, 0x130, 0x140 };
+                for (uintptr_t b_off : kNativeBoneArrayOffs) {
+                    uintptr_t arr_ptr = read_pointer(pid, native_renderer + b_off);
+                    int32_t arr_cnt = 0;
+                    try_read(pid, native_renderer + b_off + 0x10, arr_cnt);
+                    if (!is_valid_ptr(arr_ptr) || arr_cnt < 8 || arr_cnt > 150) continue;
+
+                    int found = 0;
+                    out_bones.clear();
+                    for (int i = 0; i < arr_cnt && i < 33; ++i) {
+                        uintptr_t tr_cand = read_pointer(pid, arr_ptr + i * 8ULL);
+                        Vector3 pos{};
+                        if (!read_transform_world_pos(pid, tr_cand, pos)) continue;
+                        if (pos.DistanceTo(e_base) > 3.5f) continue; // sanity: tulang harus dekat entitas
+                        Vector2 screen{};
+                        if (WorldToScreen(pos, view, proj, 1920.0f, 1080.0f, screen)) {
+                            out_bones.push_back(BoneData{i, pos, screen, true});
+                            found++;
+                        }
+                    }
+                    if (found >= 5) {
+                        if (boneDbg) {
+                            std::printf("[BONE_FOUND] %d tulang via nativeRenderer+0x%lx\n", found, (unsigned long)b_off);
+                            std::fflush(stdout);
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // 1B. UMAData.animatedBonesTable (dump.cs: Dictionary<String, Transform> @ 0xD8)
+        //     Struktur Il2CppDictionary (64-bit): entries @ +0x18, count @ +0x20,
+        //     data mulai entries + 0x20, stride Entry = 24 byte (hash@0x0, key@0x8, value@0x10)
+        uintptr_t bone_dict = read_pointer(pid, uma_data + 0xD8);
+        if (is_valid_ptr(bone_dict)) {
+            uintptr_t entries_arr = read_pointer(pid, bone_dict + 0x18);
+            int32_t dict_count = 0;
+            try_read(pid, bone_dict + 0x20, dict_count);
+
+            if (boneDbg) {
+                std::printf("[UMA_DICT] bone_dict=0x%lx entries=0x%lx count=%d\n",
+                            (unsigned long)bone_dict, (unsigned long)entries_arr, dict_count);
+                std::fflush(stdout);
+            }
+
+            if (is_valid_ptr(entries_arr) && dict_count >= 5 && dict_count <= 256) {
+                out_bones.clear();
+                int found_dict = 0;
+                for (int i = 0; i < dict_count && i < 64; ++i) {
+                    uintptr_t entry_ptr = entries_arr + 0x20 + static_cast<uintptr_t>(i) * 24ULL;
+                    int32_t hash = -1;
+                    if (!try_read(pid, entry_ptr, hash) || hash < 0) continue;
+
+                    uintptr_t bone_tr = read_pointer(pid, entry_ptr + 0x10); // Entry.value (Transform*)
+                    Vector3 b_pos{};
+                    if (!read_transform_world_pos(pid, bone_tr, b_pos)) continue;
+
+                    Vector2 screen{};
+                    if (WorldToScreen(b_pos, view, proj, 1920.0f, 1080.0f, screen)) {
+                        out_bones.push_back(BoneData{i, b_pos, screen, true});
+                        found_dict++;
+                    }
+                }
+                if (found_dict >= 3) {
+                    if (boneDbg) {
+                        std::printf("[BONE_FOUND] %d tulang via UMAData.animatedBonesTable\n", found_dict);
+                        std::fflush(stdout);
+                    }
+                    return true;
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 2. FALLBACK A: Transform root (ent + 0x58) -> m_CachedPtr (+0x10) -> m_Children
+    // =========================================================================
+    uintptr_t root_tr_managed = read_pointer(pid, ent + 0x58);
+    uintptr_t root_tr_native = is_valid_ptr(root_tr_managed) ? read_pointer(pid, root_tr_managed + 0x10) : 0;
+    if (is_valid_ptr(root_tr_native)) {
+        // Di native Unity Transform (ARM64), m_Children dynamic_array<Transform*>
+        // menyimpan data pointer dan size (capacity/size berdekatan).
+        static const uintptr_t kChildVecOffs[] = { 0x60, 0x68, 0x70, 0x78, 0x80, 0x88 };
+        for (uintptr_t c_off : kChildVecOffs) {
+            uintptr_t items = read_pointer(pid, root_tr_native + c_off);
+            int32_t count = 0;
+            if (!try_read(pid, root_tr_native + c_off + 0x10, count) || count < 3 || count > 200) {
+                try_read(pid, root_tr_native + c_off + 0x08, count);
+            }
+            if (!is_valid_ptr(items) || count < 3 || count > 200) continue;
+
+            out_bones.clear();
+            int found = 0;
+            for (int i = 0; i < count && i < 33; ++i) {
+                uintptr_t child_tr = read_pointer(pid, items + static_cast<uintptr_t>(i) * 8ULL);
+                Vector3 pos{};
+                if (!read_transform_world_pos(pid, child_tr, pos)) continue;
+                if (pos.DistanceTo(e_base) > 3.5f) continue;
+
+                Vector2 screen{};
+                if (WorldToScreen(pos, view, proj, 1920.0f, 1080.0f, screen)) {
+                    out_bones.push_back(BoneData{i, pos, screen, true});
+                    found++;
+                }
+            }
+            if (found >= 3) {
+                if (boneDbg) {
+                    std::printf("[BONE_ALT] %d tulang via native Transform+0x%lx\n", found, (unsigned long)c_off);
+                    std::fflush(stdout);
+                }
+                return true;
+            }
+        }
+        if (boneDbg) {
+            std::printf("[BONE_ALT] root_tr_native=0x%lx belum menemukan m_Children valid\n", (unsigned long)root_tr_native);
+            std::fflush(stdout);
+        }
+    }
+
+    // =========================================================================
+    // 3. FALLBACK B: Posisi tulang proporsional relatif dari e_base
+    //    Memakai indeks koneksi EspOverlayView (26=Head, 30=Neck, 35=Chest, 16=Mid, 21=Pelvis)
+    // =========================================================================
+    struct RelBone { int idx; float dy; };
+    static const RelBone kRelBones[] = {
+        {26, 1.68f}, // Kepala
+        {30, 1.48f}, // Leher
+        {35, 1.32f}, // Dada Atas
+        {16, 1.15f}, // Pusat Dada
+        {17, 1.00f}, // Perut
+        {19, 0.90f}, // Pinggang
+        {21, 0.80f}  // Panggul
+    };
+    out_bones.clear();
+    for (const auto& rb : kRelBones) {
+        Vector3 wpos{ e_base.x, e_base.y + rb.dy, e_base.z };
+        Vector2 screen{};
+        if (WorldToScreen(wpos, view, proj, 1920.0f, 1080.0f, screen)) {
+            out_bones.push_back(BoneData{rb.idx, wpos, screen, true});
+        }
+    }
+    return !out_bones.empty();
+}
+
 struct StaticInfo {
     uintptr_t typeInfo = 0; // *(base + RVA)
     uintptr_t klass    = 0; // kandidat Il2CppClass
@@ -217,8 +527,8 @@ bool resolve_game_facade_static(int pid, uintptr_t base, StaticInfo& out) {
     // Offset static_fields di Il2CppClass bisa bergeser antar versi Unity/IL2CPP.
     // Coba offset bawaan dulu, lalu scan kandidat, validasi lewat CurrentMatchGame di +0x8.
     static const int kCandidates[] = {
-        0xB8, 0x88, 0x90, 0x98, 0xA0, 0xA8, 0xB0,
-        0xC0, 0xC8, 0xD0, 0xD8, 0xE0, 0xE8, 0xF0, 0xF8, 0x100, 0x108
+            0xB8, 0x88, 0x90, 0x98, 0xA0, 0xA8, 0xB0,
+            0xC0, 0xC8, 0xD0, 0xD8, 0xE0, 0xE8, 0xF0, 0xF8, 0x100, 0x108
     };
     for (int off : kCandidates) {
         uintptr_t cand = read_pointer(pid, out.klass + off);
@@ -382,23 +692,36 @@ int main(int argc, char** argv) {
         // --- Matriks kamera POV ---
         Matrix4x4 viewMatrix{}, projMatrix{};
         bool found_matrix = false;
-        uintptr_t cam_mgr = read_pointer(pid, match_game + 0xd8);
-        if (is_valid_ptr(cam_mgr)) {
+        static const uintptr_t kCamMgrOffsets[] = { 0xd8, 0xd0, 0xe0, 0x168, 0x20 };
+        for (uintptr_t cam_off : kCamMgrOffsets) {
+            uintptr_t cam_mgr = read_pointer(pid, match_game + cam_off);
+            if (!is_valid_ptr(cam_mgr)) continue;
+
             uintptr_t cam_ptr = read_pointer(pid, cam_mgr + 0x20); // kamera POV aktif
-            if (is_valid_ptr(cam_ptr)) {
-                uintptr_t native_cam = read_pointer(pid, cam_ptr + 0x10);
-                if (is_valid_ptr(native_cam)) {
+            if (!is_valid_ptr(cam_ptr)) cam_ptr = read_pointer(pid, cam_mgr + 0x10);
+            if (!is_valid_ptr(cam_ptr)) continue;
+
+            uintptr_t native_cam = read_pointer(pid, cam_ptr + 0x10);
+            if (!is_valid_ptr(native_cam)) native_cam = cam_ptr;
+
+            if (is_valid_ptr(native_cam)) {
+                static const uintptr_t kMatrixOffsets[] = { 0x80, 0xC0, 0x2E0, 0x1B0 };
+                for (uintptr_t m_off : kMatrixOffsets) {
                     Matrix4x4 rawA{}, rawB{};
-                    if (try_read(pid, native_cam + 0x80, rawA) &&
-                        try_read(pid, native_cam + 0xC0, rawB) &&
+                    if (try_read(pid, native_cam + m_off, rawA) &&
+                        try_read(pid, native_cam + m_off + 0x40, rawB) &&
                         BlockFinite(rawA) && IsRotationLike(rawA) &&
-                        BlockFinite(rawB)) {
+                        BlockFinite(rawB) &&
+                        std::fabs(rawB.m[0][0]) > 0.01f &&
+                        std::fabs(rawB.m[1][1]) > 0.01f) {
                         viewMatrix = TransposeM(rawA); // rawA = cameraToWorld -> transpose = view
                         projMatrix = rawB;
                         found_matrix = true;
+                        break;
                     }
                 }
             }
+            if (found_matrix) break;
         }
 
         // Mode filter berdasarkan warna tim (TeamColorStr // 0x820):
@@ -445,11 +768,11 @@ int main(int argc, char** argv) {
             }
             if (skipReason) continue;
 
-            // Batch 6: scanner tulang ~5 detik sekali (loop ~33ms/tick => 150 tick ≈ 5 dtk),
-            // hanya dijalankan untuk musuh valid pertama tiap siklus agar tidak membebani frame.
-            static int boneScanTick = 0;
-            if (boneScanTick++ >= 150) {
-                boneScanTick = 0;
+            // Batch 6: scanner tulang hanya sekali setelah match stabil agar tidak bikin stutter tiap 5 detik
+            static bool boneScanDone = false;
+            static int boneScanDelay = 0;
+            if (!boneScanDone && ++boneScanDelay >= 45) {
+                boneScanDone = true;
                 ScanBones(pid, ent);
             }
 
@@ -474,25 +797,37 @@ int main(int argc, char** argv) {
 
             Vector2 sp_head{-1.0f, -1.0f};
             Vector2 sp_foot{-1.0f, -1.0f};
-            if (!found_matrix ||
-                !WorldToScreen(head_pos, viewMatrix, projMatrix, 1920.0f, 1080.0f, sp_head) ||
-                !WorldToScreen(foot_pos, viewMatrix, projMatrix, 1920.0f, 1080.0f, sp_foot)) continue;
-            // Validasi: kedua titik (kepala & kaki) harus masuk area layar 1920x1080
-            if (sp_head.x < 0.0f || sp_head.x > 1920.0f || sp_head.y < 0.0f || sp_head.y > 1080.0f) continue;
-            if (sp_foot.x < 0.0f || sp_foot.x > 1920.0f || sp_foot.y < 0.0f || sp_foot.y > 1080.0f) continue;
-            // Sanity: kepala harus di atas kaki (Y kecil = atas). Buang tick matriks kamera liar/transisi.
-            if (sp_head.y >= sp_foot.y) continue;
+            bool head_ok = found_matrix && WorldToScreen(head_pos, viewMatrix, projMatrix, 1920.0f, 1080.0f, sp_head);
+            bool foot_ok = found_matrix && WorldToScreen(foot_pos, viewMatrix, projMatrix, 1920.0f, 1080.0f, sp_foot);
 
             uint16_t hp = 0; try_get_player_hp(pid, ent, hp);
             std::string nm = read_il2cpp_string(pid, read_pointer(pid, ent + 0x4a0));
             if (nm.empty()) nm = get_object_class_name(pid, ent);
             nm = sanitize(nm); if (nm.empty()) nm = "UNKNOWN";
 
-            // Format ESP: ENEMY|Nama|HP|HeadX|HeadY|FootX|FootY|Jarak
-            std::printf("ENEMY|%s|%u|%.1f|%.1f|%.1f|%.1f|%.2f\n",
-                        nm.c_str(), hp, sp_head.x, sp_head.y, sp_foot.x, sp_foot.y, dist);
+            if (head_ok && foot_ok &&
+                sp_head.x >= -240.0f && sp_head.x <= 2160.0f && sp_head.y >= -135.0f && sp_head.y <= 1215.0f &&
+                sp_foot.x >= -240.0f && sp_foot.x <= 2160.0f && sp_foot.y >= -135.0f && sp_foot.y <= 1215.0f &&
+                sp_head.y < sp_foot.y) {
+
+                // Format ESP: ENEMY|Nama|HP|HeadX|HeadY|FootX|FootY|Jarak
+                std::printf("ENEMY|%s|%u|%.1f|%.1f|%.1f|%.1f|%.2f\n",
+                            nm.c_str(), hp, sp_head.x, sp_head.y, sp_foot.x, sp_foot.y, dist);
+                anyEnemy = true;
+            }
+
+            // Ekstraksi array m_bones (+0x28) & WorldToScreen tiap sendi tulang
+            std::vector<BoneData> enemy_bones;
+            if (found_matrix && try_get_bone_transforms(pid, ent, e_base, viewMatrix, projMatrix, enemy_bones)) {
+                for (const auto& b : enemy_bones) {
+                    if (b.visible) {
+                        std::printf("BONE|%s|%d|%.1f|%.1f\n", nm.c_str(), b.index, b.screenPos.x, b.screenPos.y);
+                        anyEnemy = true;
+                    }
+                }
+            }
+
             std::fflush(stdout);
-            anyEnemy = true;
         }
 
         // Output AimLine (format lama 6 field) untuk musuh terdekat

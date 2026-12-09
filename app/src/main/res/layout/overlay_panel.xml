@@ -1,264 +1,772 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="260dp"
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="320dp"
     android:layout_height="wrap_content"
-    android:background="@drawable/bg_panel"
-    android:elevation="8dp"
-    android:orientation="vertical"
-    android:padding="16dp">
+    app:cardBackgroundColor="#000000"
+    app:cardCornerRadius="12dp"
+    app:cardElevation="8dp"
+    app:strokeColor="#222825"
+    app:strokeWidth="1dp">
 
-    <!-- Header (Draggable Area) -->
-    <RelativeLayout
-        android:id="@+id/panelHeader"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:clickable="true"
-        android:focusable="true"
-        android:paddingBottom="12dp">
+        android:background="#000000"
+        android:orientation="vertical">
 
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_alignParentStart="true"
-            android:layout_centerVertical="true"
-            android:layout_toStartOf="@id/btnClosePanel"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/tvHeaderTitle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="MOD MENU"
-                android:textColor="#FFFFFF"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvEngineStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Engine: STOPPED"
-                android:textColor="#AAAAAA"
-                android:textSize="11sp" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/btnClosePanel"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:layout_alignParentEnd="true"
-            android:layout_centerVertical="true"
-            android:background="@android:color/transparent"
+        <!-- ============================================================
+             HEADER (Draggable Area)
+             ============================================================ -->
+        <RelativeLayout
+            android:id="@+id/panelHeader"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
             android:clickable="true"
             android:focusable="true"
+            android:paddingHorizontal="14dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentStart="true"
+                android:layout_centerVertical="true"
+                android:layout_toStartOf="@id/btnClosePanel"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvHeaderTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.06"
+                    android:text="HIHU MODZ V1.6"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvEngineStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:text="Engine: STOPPED"
+                    android:textColor="#8A948E"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnClosePanel"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_alignParentEnd="true"
+                android:layout_centerVertical="true"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Minimize Panel"
+                android:padding="6dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_minimize"
+                app:tint="#A2AFA7" />
+        </RelativeLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#1E2421" />
+
+        <!-- ============================================================
+             CONTENT AREA (Scrollable FrameLayout, total panel <= 400dp)
+             ============================================================ -->
+        <FrameLayout
+            android:id="@+id/tabContentContainer"
+            android:layout_width="match_parent"
+            android:layout_height="276dp"
+            android:background="#000000">
+
+            <!-- TAB 1: ESP (Default VISIBLE) -->
+            <ScrollView
+                android:id="@+id/layoutTabEsp"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scrollbarSize="2dp"
+                android:scrollbarThumbVertical="@color/scrollbar_thumb"
+                android:scrollbars="vertical"
+                android:visibility="visible">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <!-- Master Engine Toggle -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/bg_mod_section"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="8dp">
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchEnableEngine"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="false"
+                            android:text="Enable Engine"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            app:thumbTint="@color/hm_accent"
+                            app:trackTint="#2A332E" />
+                    </LinearLayout>
+
+                    <!-- ESP Toggles -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/bg_mod_section"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:letterSpacing="0.08"
+                            android:text="ESP VISUALS"
+                            android:textColor="@color/hm_accent"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchEspLine"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:checked="false"
+                            android:text="ESP Line"
+                            android:textColor="#E6ECE9"
+                            android:textSize="12sp"
+                            app:thumbTint="@color/hm_accent"
+                            app:trackTint="#2A332E" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchEspBox"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:checked="false"
+                            android:text="ESP Box"
+                            android:textColor="#E6ECE9"
+                            android:textSize="12sp"
+                            app:thumbTint="@color/hm_accent"
+                            app:trackTint="#2A332E" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchEspHealth"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:checked="false"
+                            android:text="ESP Health"
+                            android:textColor="#E6ECE9"
+                            android:textSize="12sp"
+                            app:thumbTint="@color/hm_accent"
+                            app:trackTint="#2A332E" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchEspName"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:checked="false"
+                            android:text="ESP Name"
+                            android:textColor="#E6ECE9"
+                            android:textSize="12sp"
+                            app:thumbTint="@color/hm_accent"
+                            app:trackTint="#2A332E" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchEspSkeleton"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:checked="false"
+                            android:text="ESP Skeleton (Soon)"
+                            android:textColor="#8A948E"
+                            android:textSize="12sp"
+                            app:thumbTint="#606A64"
+                            app:trackTint="#1E2421" />
+                    </LinearLayout>
+
+                    <!-- Compact Live Target Info -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_mod_section"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="6dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:letterSpacing="0.08"
+                                android:text="TARGET TELEMETRY"
+                                android:textColor="@color/hm_accent"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvDataState"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="IDLE"
+                                android:textColor="#8A948E"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="2dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="64dp"
+                                android:layout_height="wrap_content"
+                                android:text="Name"
+                                android:textColor="#8A948E"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvTargetName"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="-"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="2dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="64dp"
+                                android:layout_height="wrap_content"
+                                android:text="HP"
+                                android:textColor="#8A948E"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvTargetHp"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="-"
+                                android:textColor="#FF5252"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="2dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="64dp"
+                                android:layout_height="wrap_content"
+                                android:text="Screen XY"
+                                android:textColor="#8A948E"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvTargetXY"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="-"
+                                android:textColor="@color/hm_accent"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="64dp"
+                                android:layout_height="wrap_content"
+                                android:text="Distance"
+                                android:textColor="#8A948E"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvTargetDist"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="-"
+                                android:textColor="#FFD54F"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+
+            <!-- TAB 2: AIM (Default GONE) -->
+            <ScrollView
+                android:id="@+id/layoutTabAim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scrollbarSize="2dp"
+                android:scrollbarThumbVertical="@color/scrollbar_thumb"
+                android:scrollbars="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/bg_mod_section"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:letterSpacing="0.08"
+                            android:text="AIM ASSISTANCE"
+                            android:textColor="@color/hm_accent"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchAimLine"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:checked="false"
+                            android:text="ESP AimLine (Nearest)"
+                            android:textColor="#E6ECE9"
+                            android:textSize="12sp"
+                            app:thumbTint="@color/hm_accent"
+                            app:trackTint="#2A332E" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchAimbot"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:checked="false"
+                            android:text="Aimbot (Soon)"
+                            android:textColor="#8A948E"
+                            android:textSize="12sp"
+                            app:thumbTint="#606A64"
+                            app:trackTint="#1E2421" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchAimSilent"
+                            android:layout_width="match_parent"
+                            android:layout_height="34dp"
+                            android:checked="false"
+                            android:text="AimSilent (Soon)"
+                            android:textColor="#8A948E"
+                            android:textSize="12sp"
+                            app:thumbTint="#606A64"
+                            app:trackTint="#1E2421" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_mod_section"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="6dp"
+                            android:letterSpacing="0.08"
+                            android:text="TARGET BONE"
+                            android:textColor="@color/hm_accent"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <RadioGroup
+                            android:id="@+id/rgAimTarget"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <RadioButton
+                                android:id="@+id/rbTargetHead"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:buttonTint="@color/hm_accent"
+                                android:checked="true"
+                                android:text="Head"
+                                android:textColor="#E6ECE9"
+                                android:textSize="12sp" />
+
+                            <RadioButton
+                                android:id="@+id/rbTargetBody"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:buttonTint="@color/hm_accent"
+                                android:text="Body"
+                                android:textColor="#E6ECE9"
+                                android:textSize="12sp" />
+                        </RadioGroup>
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+
+            <!-- TAB 3: ESP CUSTOM (Default GONE) -->
+            <ScrollView
+                android:id="@+id/layoutTabCustom"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scrollbarSize="2dp"
+                android:scrollbarThumbVertical="@color/scrollbar_thumb"
+                android:scrollbars="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_mod_section"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="10dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:letterSpacing="0.08"
+                                android:text="ESP CUSTOM COLOR"
+                                android:textColor="@color/hm_accent"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Coming Soon"
+                                android:textColor="#8A948E"
+                                android:textSize="10sp"
+                                android:textStyle="italic" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="4dp"
+                            android:text="Line Thickness"
+                            android:textColor="#E6ECE9"
+                            android:textSize="11sp" />
+
+                        <SeekBar
+                            android:id="@+id/seekEspThickness"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="10dp"
+                            android:max="10"
+                            android:maxHeight="3dp"
+                            android:minHeight="3dp"
+                            android:progress="3"
+                            android:progressTint="@color/hm_accent"
+                            android:thumbTint="@color/hm_accent" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="4dp"
+                            android:text="ESP Opacity"
+                            android:textColor="#E6ECE9"
+                            android:textSize="11sp" />
+
+                        <SeekBar
+                            android:id="@+id/seekEspOpacity"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="10dp"
+                            android:max="100"
+                            android:maxHeight="3dp"
+                            android:minHeight="3dp"
+                            android:progress="90"
+                            android:progressTint="@color/hm_accent"
+                            android:thumbTint="@color/hm_accent" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="4dp"
+                            android:text="Color Hue"
+                            android:textColor="#E6ECE9"
+                            android:textSize="11sp" />
+
+                        <SeekBar
+                            android:id="@+id/seekEspHue"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:max="360"
+                            android:maxHeight="3dp"
+                            android:minHeight="3dp"
+                            android:progress="160"
+                            android:progressTint="@color/hm_accent"
+                            android:thumbTint="@color/hm_accent" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+
+            <!-- TAB 4: INFO (Default GONE) -->
+            <ScrollView
+                android:id="@+id/layoutTabInfo"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scrollbarSize="2dp"
+                android:scrollbarThumbVertical="@color/scrollbar_thumb"
+                android:scrollbars="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="12dp"
+                        android:background="@drawable/bg_mod_section"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:letterSpacing="0.08"
+                            android:text="DEVICE INFO"
+                            android:textColor="@color/hm_accent"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="4dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="80dp"
+                                android:layout_height="wrap_content"
+                                android:text="Device Model"
+                                android:textColor="#8A948E"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvDeviceModel"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="-"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="4dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="80dp"
+                                android:layout_height="wrap_content"
+                                android:text="Kernel"
+                                android:textColor="#8A948E"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvKernelVersion"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="2"
+                                android:text="-"
+                                android:textColor="#E6ECE9"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="80dp"
+                                android:layout_height="wrap_content"
+                                android:text="Android"
+                                android:textColor="#8A948E"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvAndroidVersion"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="-"
+                                android:textColor="#E6ECE9"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnKillOverlay"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_kill_btn"
+                        android:letterSpacing="0.06"
+                        android:text="KILL OVERLAY"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </ScrollView>
+        </FrameLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#1E2421" />
+
+        <!-- ============================================================
+             BOTTOM TAB BAR (4 Material 3 Icons, NO TEXT)
+             ============================================================ -->
+        <LinearLayout
+            android:id="@+id/bottomTabBar"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:background="#000000"
             android:gravity="center"
-            android:text="✕"
-            android:textColor="#FF5252"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-    </RelativeLayout>
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginBottom="12dp"
-        android:background="#33FFFFFF" />
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
 
-    <!-- Active Switches -->
-    <androidx.appcompat.widget.SwitchCompat
-        android:id="@+id/switchEnableEngine"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:text="Enable Engine"
-        android:textColor="#FFFFFF"
-        android:textSize="14sp" />
+                <ImageButton
+                    android:id="@+id/tabEsp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_gravity="center"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="ESP Tab"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_visibility"
+                    app:tint="@color/hm_accent" />
+            </FrameLayout>
 
-    <androidx.appcompat.widget.SwitchCompat
-        android:id="@+id/switchAimLine"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:checked="false"
-        android:text="ESP AimLine (Nearest)"
-        android:textColor="#FFFFFF"
-        android:textSize="14sp" />
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
 
-    <androidx.appcompat.widget.SwitchCompat
-        android:id="@+id/switchEspLine"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:checked="false"
-        android:text="ESP Line (All Enemies)"
-        android:textColor="#FFFFFF"
-        android:textSize="14sp" />
+                <ImageButton
+                    android:id="@+id/tabAim"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_gravity="center"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="AIM Tab"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_my_location"
+                    app:tint="#666E6A" />
+            </FrameLayout>
 
-    <androidx.appcompat.widget.SwitchCompat
-        android:id="@+id/switchEspBox"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:checked="false"
-        android:text="ESP Box"
-        android:textColor="#FFFFFF"
-        android:textSize="14sp" />
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
 
-    <androidx.appcompat.widget.SwitchCompat
-        android:id="@+id/switchEspHealth"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="12dp"
-        android:checked="false"
-        android:text="ESP Health Bar"
-        android:textColor="#FFFFFF"
-        android:textSize="14sp" />
+                <ImageButton
+                    android:id="@+id/tabCustom"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_gravity="center"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="ESP Custom Tab"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_palette"
+                    app:tint="#666E6A" />
+            </FrameLayout>
 
-    <!-- Section Target Info & Data Test -->
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="8dp"
-        android:background="#33FFFFFF" />
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="4dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="TARGET INFO"
-            android:textColor="#80FFFFFF"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvDataState"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="IDLE"
-            android:textColor="#AAAAAA"
-            android:textSize="10sp"
-            android:textStyle="bold" />
+                <ImageButton
+                    android:id="@+id/tabInfo"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_gravity="center"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Info Tab"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_info"
+                    app:tint="#666E6A" />
+            </FrameLayout>
+        </LinearLayout>
     </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="2dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="70dp"
-            android:layout_height="wrap_content"
-            android:text="Name"
-            android:textColor="#AAAAAA"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tvTargetName"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="-"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="2dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="70dp"
-            android:layout_height="wrap_content"
-            android:text="HP"
-            android:textColor="#AAAAAA"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tvTargetHp"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="-"
-            android:textColor="#FF5252"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="2dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="70dp"
-            android:layout_height="wrap_content"
-            android:text="Screen XY"
-            android:textColor="#AAAAAA"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tvTargetXY"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="-"
-            android:textColor="@color/hm_accent"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="70dp"
-            android:layout_height="wrap_content"
-            android:text="Distance"
-            android:textColor="#AAAAAA"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tvTargetDist"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="-"
-            android:textColor="#FFD54F"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginBottom="8dp"
-        android:background="#33FFFFFF" />
-
-    <!-- Footer -->
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:text="v1.0 - active esp"
-        android:textColor="#80FFFFFF"
-        android:textSize="11sp" />
-
-</LinearLayout>
+</com.google.android.material.card.MaterialCardView>

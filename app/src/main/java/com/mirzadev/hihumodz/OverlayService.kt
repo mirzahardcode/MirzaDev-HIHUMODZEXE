@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.graphics.PointF
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -20,10 +21,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.ImageButton
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -33,6 +38,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.hypot
 
 data class EnemyData(
@@ -70,7 +76,8 @@ class OverlayService : Service() {
     // Engine Lifecycle & IPC Fields
     private var engineProcess: Process? = null
     private val isEngineRunning = AtomicBoolean(false)
-    private var readExecutor: ExecutorService? = null
+    private val engineGeneration = AtomicLong(0L)
+    private var controlExecutor: ExecutorService? = null
     private var manualStop = false
     private var isDestroying = false
     private var lastDebugLogMs = 0L
@@ -79,7 +86,7 @@ class OverlayService : Service() {
 
     private val uiHandler = Handler(Looper.getMainLooper())
 
-    // Toggle state panel: AimLine (terdekat), ESP Line, ESP Box, ESP Health Bar (default OFF semua)
+    // Toggle state panel: AimLine (terdekat), ESP Line, ESP Box, ESP Health Bar, ESP Name (default OFF semua)
     var isAimLineEnabled = false
         private set
     var isEspLineEnabled = false
@@ -87,6 +94,8 @@ class OverlayService : Service() {
     var isEspBoxEnabled = false
         private set
     var isEspHealthEnabled = false
+        private set
+    var isEspNameEnabled = false
         private set
 
     // Batch 2: daftar musuh per tick. Reader thread menambah, UI thread memakai snapshot.
@@ -96,6 +105,7 @@ class OverlayService : Service() {
     // Anti-kedip: tunggu beberapa tick kosong/WAITING sebelum membersihkan garis lama.
     private var waitingStreak = 0
     private var emptyFrameStreak = 0
+    private var hasValidAimThisTick = false
 
     // Panel UI View References
     private lateinit var tvEngineStatus: TextView
@@ -109,6 +119,8 @@ class OverlayService : Service() {
     private lateinit var switchEspLine: SwitchCompat
     private lateinit var switchEspBox: SwitchCompat
     private lateinit var switchEspHealth: SwitchCompat
+    private lateinit var switchEspName: SwitchCompat
+    private lateinit var switchEspSkeleton: SwitchCompat
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -276,7 +288,59 @@ class OverlayService : Service() {
         panelParams = createBaseLayoutParams()
 
         val headerView = panelView.findViewById<View>(R.id.panelHeader)
-        val btnClose = panelView.findViewById<TextView>(R.id.btnClosePanel)
+        val btnClose = panelView.findViewById<ImageButton>(R.id.btnClosePanel)
+
+        // Tab containers & navigation buttons
+        val layoutTabEsp = panelView.findViewById<View>(R.id.layoutTabEsp)
+        val layoutTabAim = panelView.findViewById<View>(R.id.layoutTabAim)
+        val layoutTabCustom = panelView.findViewById<View>(R.id.layoutTabCustom)
+        val layoutTabInfo = panelView.findViewById<View>(R.id.layoutTabInfo)
+
+        val tabEsp = panelView.findViewById<ImageButton>(R.id.tabEsp)
+        val tabAim = panelView.findViewById<ImageButton>(R.id.tabAim)
+        val tabCustom = panelView.findViewById<ImageButton>(R.id.tabCustom)
+        val tabInfo = panelView.findViewById<ImageButton>(R.id.tabInfo)
+
+        val tabs = listOf(
+            tabEsp to layoutTabEsp,
+            tabAim to layoutTabAim,
+            tabCustom to layoutTabCustom,
+            tabInfo to layoutTabInfo
+        )
+        val activeColor = ContextCompat.getColor(this, R.color.hm_accent)
+        val inactiveColor = 0xFF666E6A.toInt()
+
+        fun selectTab(selectedButton: ImageButton) {
+            for ((button, content) in tabs) {
+                val isSelected = button == selectedButton
+                content.visibility = if (isSelected) View.VISIBLE else View.GONE
+                button.imageTintList = android.content.res.ColorStateList.valueOf(
+                    if (isSelected) activeColor else inactiveColor
+                )
+            }
+        }
+
+        // Default tab saat pertama kali jalan: ESP Tab
+        selectTab(tabEsp)
+
+        tabEsp.setOnClickListener { selectTab(tabEsp) }
+        tabAim.setOnClickListener { selectTab(tabAim) }
+        tabCustom.setOnClickListener { selectTab(tabCustom) }
+        tabInfo.setOnClickListener { selectTab(tabInfo) }
+
+        // Populate Device Info in INFO Tab
+        panelView.findViewById<TextView>(R.id.tvDeviceModel).text =
+            "${Build.MANUFACTURER.uppercase(Locale.US)} ${Build.MODEL}"
+        panelView.findViewById<TextView>(R.id.tvKernelVersion).text =
+            System.getProperty("os.version") ?: "Unknown"
+        panelView.findViewById<TextView>(R.id.tvAndroidVersion).text =
+            "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+
+        // Kill Overlay Button in INFO Tab
+        panelView.findViewById<Button>(R.id.btnKillOverlay).setOnClickListener {
+            stopEngine()
+            stopSelf()
+        }
 
         tvEngineStatus = panelView.findViewById(R.id.tvEngineStatus)
         tvDataState = panelView.findViewById(R.id.tvDataState)
@@ -290,6 +354,8 @@ class OverlayService : Service() {
         switchEspLine = panelView.findViewById(R.id.switchEspLine)
         switchEspBox = panelView.findViewById(R.id.switchEspBox)
         switchEspHealth = panelView.findViewById(R.id.switchEspHealth)
+        switchEspName = panelView.findViewById(R.id.switchEspName)
+        switchEspSkeleton = panelView.findViewById(R.id.switchEspSkeleton)
 
         clearTargetDisplay("IDLE", 0xFFAAAAAA.toInt())
 
@@ -314,8 +380,8 @@ class OverlayService : Service() {
         switchEspLine.setOnCheckedChangeListener { _, isChecked ->
             isEspLineEnabled = isChecked
             logToggles()
-            if (!isChecked && ::espOverlayView.isInitialized) {
-                espOverlayView.clearEnemies()
+            if (::espOverlayView.isInitialized) {
+                espOverlayView.setEspLineEnabled(isChecked)
             }
         }
 
@@ -336,6 +402,25 @@ class OverlayService : Service() {
                 espOverlayView.setEspHealthEnabled(isChecked)
             }
         }
+
+        isEspNameEnabled = switchEspName.isChecked
+        switchEspName.setOnCheckedChangeListener { _, isChecked ->
+            isEspNameEnabled = isChecked
+            logToggles()
+            if (::espOverlayView.isInitialized) {
+                espOverlayView.setEspNameEnabled(isChecked)
+            }
+        }
+
+        if (::espOverlayView.isInitialized) {
+            espOverlayView.setEspSkeletonEnabled(switchEspSkeleton.isChecked)
+        }
+        switchEspSkeleton.setOnCheckedChangeListener { _, isChecked ->
+            logToggles()
+            if (::espOverlayView.isInitialized) {
+                espOverlayView.setEspSkeletonEnabled(isChecked)
+            }
+        }
     }
 
     private fun setupEngineSwitchListener() {
@@ -353,7 +438,7 @@ class OverlayService : Service() {
     private fun logToggles() {
         Log.d(
             "OverlayToggles",
-            "engine=${switchEngine.isChecked}, aim=$isAimLineEnabled, esp=$isEspLineEnabled, box=$isEspBoxEnabled, hp=$isEspHealthEnabled"
+            "engine=${switchEngine.isChecked}, aim=$isAimLineEnabled, esp=$isEspLineEnabled, box=$isEspBoxEnabled, hp=$isEspHealthEnabled, name=$isEspNameEnabled"
         )
     }
 
@@ -361,8 +446,6 @@ class OverlayService : Service() {
         val candidates = listOf(
             targetPackageName,
             "com.dts.freefiremax",
-            "com.dts.freefireth",
-            "com.mirzadev.gameil2cpp"
         ).distinct()
 
         for (pkg in candidates) {
@@ -385,20 +468,29 @@ class OverlayService : Service() {
         return targetPackageName
     }
 
+    private fun ensureControlExecutor(): ExecutorService {
+        val current = controlExecutor
+        if (current != null && !current.isShutdown) return current
+        return Executors.newSingleThreadExecutor { r ->
+            Thread(r, "engine-control").also { it.isDaemon = true }
+        }.also { controlExecutor = it }
+    }
+
     private fun startEngine() {
         if (isEngineRunning.get()) return
+
+        manualStop = false
+        isEngineRunning.set(true)
+        val myGen = engineGeneration.incrementAndGet()
 
         updateEngineStatus("STARTING...", 0xFFFFC107.toInt())
         updateDataState("STARTING", 0xFFFFC107.toInt())
 
-        if (readExecutor == null || readExecutor!!.isShutdown) {
-            readExecutor = Executors.newSingleThreadExecutor { r ->
-                Thread(r, "engine-reader").also { it.isDaemon = true }
+        ensureControlExecutor().execute {
+            if (myGen != engineGeneration.get() || !isEngineRunning.get() || isDestroying) {
+                return@execute
             }
-        }
-
-        readExecutor?.execute {
-            Log.d("EngineService", "EngineService: extracting & spawning native engine...")
+            Log.d("EngineService", "EngineService: extracting & spawning native engine (gen=$myGen)...")
             try {
                 val appEngineFile = File(filesDir, "hihu_engine")
                 var extracted = false
@@ -462,102 +554,146 @@ class OverlayService : Service() {
                 val cpExit = cpProc.waitFor()
                 Log.d("EngineService", "EngineService: root copy & chmod exit code=$cpExit")
 
+                if (myGen != engineGeneration.get() || !isEngineRunning.get() || isDestroying) {
+                    return@execute
+                }
+
                 val enginePath = "/data/local/tmp/hihu_engine"
                 val testProc = ProcessBuilder("su", "-c", "test -x $enginePath").start()
                 val testExit = testProc.waitFor()
                 if (testExit != 0) {
                     Log.e("EngineService", "Root denied or $enginePath missing/not executable (exit=$testExit)")
-                    uiHandler.post {
-                        updateEngineStatus("ERROR (Binary missing)", 0xFFFF5252.toInt())
-                        updateDataState("ERROR", 0xFFFF5252.toInt())
-                        Toast.makeText(
-                            this@OverlayService,
-                            "Gagal mengekstrak atau mengeksekusi engine native dari APK",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        uncheckEngineSwitch()
+                    if (myGen == engineGeneration.get()) {
+                        isEngineRunning.set(false)
+                        uiHandler.post {
+                            if (myGen != engineGeneration.get()) return@post
+                            updateEngineStatus("ERROR (Binary missing)", 0xFFFF5252.toInt())
+                            updateDataState("ERROR", 0xFFFF5252.toInt())
+                            Toast.makeText(
+                                this@OverlayService,
+                                "Gagal mengekstrak atau mengeksekusi engine native dari APK",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            uncheckEngineSwitch()
+                        }
                     }
                     return@execute
                 }
 
                 val targetPkg = detectRunningGamePackage()
+                if (myGen != engineGeneration.get() || !isEngineRunning.get() || isDestroying) {
+                    return@execute
+                }
+
                 val pb = ProcessBuilder("su", "-c", "$enginePath $targetPkg")
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
-                engineProcess = proc
-                isEngineRunning.set(true)
-                manualStop = false
 
+                if (myGen != engineGeneration.get() || !isEngineRunning.get() || isDestroying) {
+                    try {
+                        ProcessBuilder("su", "-c", "pkill -9 hihu_engine").start().waitFor()
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        proc.destroyForcibly()
+                    } catch (_: Exception) {
+                    }
+                    return@execute
+                }
+
+                engineProcess = proc
                 val pidString = getProcessPid(proc)
-                Log.d("EngineService", "EngineService: process started PID=$pidString cmd='$enginePath $targetPkg'")
+                Log.d("EngineService", "EngineService: process started PID=$pidString gen=$myGen cmd='$enginePath $targetPkg'")
 
                 uiHandler.post {
+                    if (myGen != engineGeneration.get() || !isEngineRunning.get()) return@post
                     updateEngineStatus("RUNNING", 0xFF4CAF50.toInt())
                     clearTargetDisplay("WAITING", 0xFFFFD54F.toInt())
                     addEspOverlayView()
                 }
 
-                runReadLoop(proc)
+                Thread({ runReadLoop(proc, myGen) }, "engine-reader-$myGen").apply {
+                    isDaemon = true
+                    start()
+                }
             } catch (e: Exception) {
                 Log.e("EngineService", "EngineService: start failed", e)
-                isEngineRunning.set(false)
-                uiHandler.post {
-                    updateEngineStatus("ERROR", 0xFFFF5252.toInt())
-                    updateDataState("ERROR", 0xFFFF5252.toInt())
-                    Toast.makeText(
-                        this@OverlayService,
-                        "Engine error: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    uncheckEngineSwitch()
+                if (myGen == engineGeneration.get()) {
+                    isEngineRunning.set(false)
+                    uiHandler.post {
+                        if (myGen != engineGeneration.get()) return@post
+                        updateEngineStatus("ERROR", 0xFFFF5252.toInt())
+                        updateDataState("ERROR", 0xFFFF5252.toInt())
+                        Toast.makeText(
+                            this@OverlayService,
+                            "Engine error: ${e.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        uncheckEngineSwitch()
+                    }
                 }
             }
         }
     }
 
-    private fun runReadLoop(process: Process) {
+    private fun runReadLoop(process: Process, myGen: Long) {
         try {
             val reader = BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8))
-            Log.d("EngineService", "EngineService: starting stdout read loop...")
-            while (isEngineRunning.get()) {
+            Log.d("EngineService", "EngineService: starting stdout read loop (gen=$myGen)...")
+            while (isEngineRunning.get() && engineGeneration.get() == myGen) {
                 val line = reader.readLine()
                 if (line == null) {
-                    Log.w("EngineService", "EngineService: EOF reached on stdout")
+                    Log.w("EngineService", "EngineService: EOF reached on stdout (gen=$myGen)")
                     break
                 }
+                if (engineGeneration.get() != myGen) break
                 Log.d("EngineData", "RAW STDOUT: $line")
                 uiHandler.post {
-                    parseAndDisplay(line)
+                    if (engineGeneration.get() == myGen && isEngineRunning.get()) {
+                        parseAndDisplay(line)
+                    }
                 }
             }
         } catch (e: Exception) {
-            if (!manualStop) {
+            if (!manualStop && engineGeneration.get() == myGen) {
                 Log.e("EngineService", "EngineService: read error", e)
             }
         } finally {
-            val exitCode = try {
-                process.waitFor()
-            } catch (e: Exception) {
-                -1
-            }
-            Log.d("EngineService", "EngineService: process exited code=$exitCode")
-            uiHandler.post {
-                onEngineTerminated(exitCode)
+            if (manualStop || engineGeneration.get() != myGen) {
+                try {
+                    process.destroyForcibly()
+                } catch (_: Exception) {
+                }
+            } else {
+                val exitCode = try {
+                    process.waitFor()
+                } catch (e: Exception) {
+                    -1
+                }
+                Log.d("EngineService", "EngineService: process exited code=$exitCode (gen=$myGen)")
+                uiHandler.post {
+                    onEngineTerminated(exitCode, myGen)
+                }
             }
         }
     }
 
+    private val boneLock = Any()
+    private val currentBones = mutableMapOf<String, MutableMap<Int, PointF>>()
+
     private fun parseAndDisplay(line: String) {
-        if (line.isBlank()) {
-            waitingStreak++
-            if (waitingStreak >= 3) clearTargetDisplay("WAITING", 0xFFFFD54F.toInt())
+        if (line.isBlank()) return
+
+        // Abaikan semua baris diagnostik engine ([TEAM_DBG], [BONE_ALT], [UMA_DICT], [BONE_SCAN], dll.)
+        val ignoredPrefixes = arrayOf("DBG|", "CAND|", "CTRL|", "CONST", "CHG-")
+        if (line.startsWith("[") || ignoredPrefixes.any { line.startsWith(it) }) return
+
+        // Baris BONE|Nama|Index|X|Y
+        if (line.startsWith("BONE|")) {
+            waitingStreak = 0
+            handleBoneLine(line)
             return
         }
-
-        // Abaikan baris diagnostik engine (mis. [TEAM_DBG]) supaya tidak dianggap data target
-        val ignoredPrefixes = arrayOf("DBG|", "CAND|", "CTRL|", "CONST", "CHG-", "[TEAM_DBG]", "[DBG_BOOT]", "[STATIC_DBG]", "[LOCAL_RAW]", "[BONE_SCAN]")
-        if (ignoredPrefixes.any { line.startsWith(it) }) return
-
         // Batch 2: baris multi-target ENEMY|Nama|HP|HeadX|HeadY|FootX|FootY|Jarak
         if (line.startsWith("ENEMY|")) {
             waitingStreak = 0
@@ -572,9 +708,7 @@ class OverlayService : Service() {
 
         val fields = line.split("|")
         if (fields.size < 6) {
-            Log.w("EngineData", "Invalid engine line fields size: ${fields.size} | raw='$line'")
-            waitingStreak++
-            if (waitingStreak >= 3) clearTargetDisplay("WAITING", 0xFFFFD54F.toInt())
+            Log.w("EngineData", "Ignoring non-data engine line (${fields.size} fields): '$line'")
             return
         }
 
@@ -600,6 +734,7 @@ class OverlayService : Service() {
         val hpInt = hpStr.toIntOrNull()
         val distVal = distStr.toFloatOrNull()
 
+        hasValidAimThisTick = true
         tvTargetName.text = displayName
         tvTargetHp.text = hpInt?.toString() ?: if (hpStr.isNotEmpty()) hpStr else "-"
         tvTargetDist.text = if (distVal != null) String.format(Locale.US, "%.1fm", distVal) else if (distStr.isNotEmpty() && distStr != "0.00") "${distStr}m" else "-"
@@ -638,6 +773,22 @@ class OverlayService : Service() {
         logDebugThrottled("name=$displayName hp=$hpStr sx=$sxStr sy=$syStr z=$zStr dist=$distStr")
     }
 
+    private fun handleBoneLine(line: String) {
+        val f = line.split("|")
+        // BONE|Nama|Index|X|Y
+        if (f.size < 5) return
+        val name = f[1].trim()
+        val index = f[2].trim().toIntOrNull() ?: return
+        val x = f[3].trim().toFloatOrNull() ?: return
+        val y = f[4].trim().toFloatOrNull() ?: return
+
+        Log.d("BONE_POS", "Bone: $name | Idx: $index | X: $x | Y: $y")
+
+        synchronized(boneLock) {
+            currentBones.getOrPut(name) { mutableMapOf() }[index] = PointF(x, y)
+        }
+    }
+
     private fun handleEnemyLine(line: String) {
         val f = line.split("|")
         // ENEMY|Nama|HP|HeadX|HeadY|FootX|FootY|Jarak
@@ -661,17 +812,24 @@ class OverlayService : Service() {
             currentEnemies.clear()
             s
         }
+        val bonesSnapshot = synchronized(boneLock) {
+            val b = currentBones.mapValues { it.value.toMap() }
+            currentBones.clear()
+            b
+        }
         if (snapshot.isEmpty()) {
             // Beberapa tick kosong berturut-turut baru hapus garis (anti-kedip)
             emptyFrameStreak++
             if (emptyFrameStreak >= 3 && ::espOverlayView.isInitialized) {
                 espOverlayView.updateEnemies(emptyList(), isEspLineEnabled)
+                espOverlayView.updateBones(emptyMap())
             }
         } else {
             emptyFrameStreak = 0
             waitingStreak = 0
             if (::espOverlayView.isInitialized) {
                 espOverlayView.updateEnemies(snapshot, isEspLineEnabled)
+                espOverlayView.updateBones(bonesSnapshot)
             }
         }
         // Info panel pakai musuh terdekat yang dikirim frame ini
@@ -684,9 +842,10 @@ class OverlayService : Service() {
                 tvTargetDist.text = String.format(Locale.US, "%.1fm", first.dist)
             }
             updateDataState("ENEMY x${snapshot.size}", 0xFF4CAF50.toInt())
-        } else {
+        } else if (!hasValidAimThisTick && emptyFrameStreak >= 3) {
             updateDataState("WAITING", 0xFFFFD54F.toInt())
         }
+        hasValidAimThisTick = false
     }
 
     private fun logDebugThrottled(snapshot: String) {
@@ -701,7 +860,9 @@ class OverlayService : Service() {
     private fun clearTargetDisplay(stateLabel: String = "WAITING", stateColor: Int = 0xFFFFD54F.toInt()) {
         waitingStreak = 0
         emptyFrameStreak = 0
+        hasValidAimThisTick = false
         synchronized(enemyLock) { currentEnemies.clear() }
+        synchronized(boneLock) { currentBones.clear() }
         if (::tvTargetName.isInitialized) {
             tvTargetName.text = "-"
             tvTargetHp.text = "-"
@@ -721,7 +882,8 @@ class OverlayService : Service() {
         }
     }
 
-    private fun onEngineTerminated(exitCode: Int) {
+    private fun onEngineTerminated(exitCode: Int, myGen: Long) {
+        if (myGen != engineGeneration.get()) return
         uiHandler.post {
             removeEspOverlayView()
         }
@@ -738,27 +900,33 @@ class OverlayService : Service() {
     }
 
     private fun stopEngine() {
-        if (!isEngineRunning.get()) return
-
-        manualStop = true
-        isEngineRunning.set(false)
-
+        val wasRunning = isEngineRunning.getAndSet(false)
         val proc = engineProcess
         engineProcess = null
 
-        readExecutor?.execute {
+        if (!wasRunning && proc == null) return
+
+        manualStop = true
+        engineGeneration.incrementAndGet()
+
+        try {
+            proc?.destroyForcibly()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+
+        ensureControlExecutor().execute {
+            try {
+                // Bunuh binary native di dalam shell su dulu (proc.destroy() hanya menghentikan shell-nya)
+                val killProc = ProcessBuilder("su", "-c", "pkill -9 hihu_engine").start()
+                killProc.waitFor()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
             if (proc != null) {
                 try {
-                    // Bunuh binary native di dalam shell su dulu (proc.destroy() hanya menghentikan shell-nya)
-                    val killProc = ProcessBuilder("su", "-c", "pkill -9 hihu_engine").start()
-                    killProc.waitFor()
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-                try {
-                    proc.destroy()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        if (!proc.waitFor(1500, TimeUnit.MILLISECONDS)) {
+                        if (!proc.waitFor(1000, TimeUnit.MILLISECONDS)) {
                             proc.destroyForcibly()
                         }
                     } else {
@@ -899,6 +1067,8 @@ class OverlayService : Service() {
         switchEspLine = panelView.findViewById(R.id.switchEspLine)
         switchEspBox = panelView.findViewById(R.id.switchEspBox)
         switchEspHealth = panelView.findViewById(R.id.switchEspHealth)
+        switchEspName = panelView.findViewById(R.id.switchEspName)
+        switchEspSkeleton = panelView.findViewById(R.id.switchEspSkeleton)
 
         try {
             if (bubbleView.parent != null) {
@@ -960,8 +1130,8 @@ class OverlayService : Service() {
         stopEngine()
 
         try {
-            readExecutor?.shutdownNow()
-            readExecutor?.awaitTermination(500, TimeUnit.MILLISECONDS)
+            controlExecutor?.shutdownNow()
+            controlExecutor?.awaitTermination(500, TimeUnit.MILLISECONDS)
         } catch (e: Exception) {
             e.printStackTrace()
         }
