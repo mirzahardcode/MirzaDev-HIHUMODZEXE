@@ -85,6 +85,11 @@ class OverlayService : Service() {
     private var targetPackageName: String = "com.dts.freefiremax"
 
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val prefs by lazy { getSharedPreferences("hihu_modz_prefs", MODE_PRIVATE) }
+
+    private fun saveToggle(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+    }
 
     // Toggle state panel: AimLine (terdekat), ESP Line, ESP Box, ESP Health Bar, ESP Name (default OFF semua)
     var isAimLineEnabled = false
@@ -367,9 +372,18 @@ class OverlayService : Service() {
 
         setupEngineSwitchListener()
 
+        // Restore saved toggle states from SharedPreferences
+        switchAimLine.isChecked = prefs.getBoolean("aim_line", false)
+        switchEspLine.isChecked = prefs.getBoolean("esp_line", false)
+        switchEspBox.isChecked = prefs.getBoolean("esp_box", false)
+        switchEspHealth.isChecked = prefs.getBoolean("esp_health", false)
+        switchEspName.isChecked = prefs.getBoolean("esp_name", false)
+        switchEspSkeleton.isChecked = prefs.getBoolean("esp_skeleton", false)
+
         isAimLineEnabled = switchAimLine.isChecked
         switchAimLine.setOnCheckedChangeListener { _, isChecked ->
             isAimLineEnabled = isChecked
+            saveToggle("aim_line", isChecked)
             logToggles()
             if (!isChecked && ::espOverlayView.isInitialized) {
                 espOverlayView.clearAimTarget()
@@ -377,8 +391,12 @@ class OverlayService : Service() {
         }
 
         isEspLineEnabled = switchEspLine.isChecked
+        if (::espOverlayView.isInitialized) {
+            espOverlayView.setEspLineEnabled(isEspLineEnabled)
+        }
         switchEspLine.setOnCheckedChangeListener { _, isChecked ->
             isEspLineEnabled = isChecked
+            saveToggle("esp_line", isChecked)
             logToggles()
             if (::espOverlayView.isInitialized) {
                 espOverlayView.setEspLineEnabled(isChecked)
@@ -386,8 +404,12 @@ class OverlayService : Service() {
         }
 
         isEspBoxEnabled = switchEspBox.isChecked
+        if (::espOverlayView.isInitialized) {
+            espOverlayView.setEspBoxEnabled(isEspBoxEnabled)
+        }
         switchEspBox.setOnCheckedChangeListener { _, isChecked ->
             isEspBoxEnabled = isChecked
+            saveToggle("esp_box", isChecked)
             logToggles()
             if (::espOverlayView.isInitialized) {
                 espOverlayView.setEspBoxEnabled(isChecked)
@@ -395,8 +417,12 @@ class OverlayService : Service() {
         }
 
         isEspHealthEnabled = switchEspHealth.isChecked
+        if (::espOverlayView.isInitialized) {
+            espOverlayView.setEspHealthEnabled(isEspHealthEnabled)
+        }
         switchEspHealth.setOnCheckedChangeListener { _, isChecked ->
             isEspHealthEnabled = isChecked
+            saveToggle("esp_health", isChecked)
             logToggles()
             if (::espOverlayView.isInitialized) {
                 espOverlayView.setEspHealthEnabled(isChecked)
@@ -404,8 +430,12 @@ class OverlayService : Service() {
         }
 
         isEspNameEnabled = switchEspName.isChecked
+        if (::espOverlayView.isInitialized) {
+            espOverlayView.setEspNameEnabled(isEspNameEnabled)
+        }
         switchEspName.setOnCheckedChangeListener { _, isChecked ->
             isEspNameEnabled = isChecked
+            saveToggle("esp_name", isChecked)
             logToggles()
             if (::espOverlayView.isInitialized) {
                 espOverlayView.setEspNameEnabled(isChecked)
@@ -416,6 +446,7 @@ class OverlayService : Service() {
             espOverlayView.setEspSkeletonEnabled(switchEspSkeleton.isChecked)
         }
         switchEspSkeleton.setOnCheckedChangeListener { _, isChecked ->
+            saveToggle("esp_skeleton", isChecked)
             logToggles()
             if (::espOverlayView.isInitialized) {
                 espOverlayView.setEspSkeletonEnabled(isChecked)

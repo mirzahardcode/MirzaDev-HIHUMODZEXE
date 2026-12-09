@@ -166,9 +166,9 @@ static int scan_bone_region(int pid, uintptr_t base, const char* tag, uint64_t l
                 else if (looks_like_transform_ptr(pid, el)) ++anyHits;
             }
             if (tHits >= 3) {
-                std::printf("[BONE_SCAN] %s BONES Array Offset: 0x%lx | Owner: 0x%lx | Array Ptr: 0x%lx | Length: %d | transforms=%d anyPtr=%d\n",
-                            tag, (unsigned long)off, (unsigned long)base, (unsigned long)arr, len, tHits, anyHits);
-                std::fflush(stdout);
+                // std::printf("[BONE_SCAN] %s BONES Array Offset: 0x%lx | Owner: 0x%lx | Array Ptr: 0x%lx | Length: %d | transforms=%d anyPtr=%d\n",
+                //             tag, (unsigned long)off, (unsigned long)base, (unsigned long)arr, len, tHits, anyHits);
+                // std::fflush(stdout);
                 ++found;
                 continue;
             }
@@ -183,9 +183,9 @@ static int scan_bone_region(int pid, uintptr_t base, const char* tag, uint64_t l
                 if (looks_like_transform_ptr(pid, el)) ++hits;
             }
             if (hits >= 6) {
-                std::printf("[BONE_SCAN] %s Native Offset: 0x%lx | Owner: 0x%lx | Ptr: 0x%lx | hits=%d [%s]\n",
-                            tag, (unsigned long)off, (unsigned long)base, (unsigned long)arr, hits, cn.c_str());
-                std::fflush(stdout);
+                // std::printf("[BONE_SCAN] %s Native Offset: 0x%lx | Owner: 0x%lx | Ptr: 0x%lx | hits=%d [%s]\n",
+                //             tag, (unsigned long)off, (unsigned long)base, (unsigned long)arr, hits, cn.c_str());
+                // std::fflush(stdout);
                 ++found;
             }
         }
@@ -233,9 +233,9 @@ int ScanBones(int pid, uintptr_t ent_ptr) {
     int compScanned = 0, nestedScanned = 0;
     for (size_t i = 0; i < comps.size() && compScanned < 10; ++i) {
         const BoneObj& c = comps[i];
-        std::printf("[BONE_SCAN] CMP LIST ent+0x%lx cls=%s score=%d\n",
-                    (unsigned long)c.off, c.cls.empty() ? "?" : c.cls.c_str(), c.score);
-        std::fflush(stdout);
+        // std::printf("[BONE_SCAN] CMP LIST ent+0x%lx cls=%s score=%d\n",
+        //             (unsigned long)c.off, c.cls.empty() ? "?" : c.cls.c_str(), c.score);
+        // std::fflush(stdout);
 
         found += scan_bone_region(pid, c.ptr, "CMP", 0x00, 0x400);
         ++compScanned;
@@ -255,9 +255,9 @@ int ScanBones(int pid, uintptr_t ent_ptr) {
         }
     }
 
-    std::printf("[BONE_SCAN] round done: roots=%d comps=%d nested=%d candidates=%d ent=0x%lx\n",
-                nRoots, compScanned, nestedScanned, found, (unsigned long)ent_ptr);
-    std::fflush(stdout);
+    // std::printf("[BONE_SCAN] round done: roots=%d comps=%d nested=%d candidates=%d ent=0x%lx\n",
+    //             nRoots, compScanned, nestedScanned, found, (unsigned long)ent_ptr);
+    // std::fflush(stdout);
     return found;
 }
 
@@ -356,9 +356,9 @@ bool try_get_bone_transforms(int pid, uintptr_t ent, const Vector3& e_base,
         if (is_valid_ptr(my_renderer)) {
             uintptr_t native_renderer = read_pointer(pid, my_renderer + 0x10);
             if (boneDbg) {
-                std::printf("[BONE_DBG] uma_data=0x%lx myRenderer=0x%lx nativeRenderer=0x%lx\n",
-                            (unsigned long)uma_data, (unsigned long)my_renderer, (unsigned long)native_renderer);
-                std::fflush(stdout);
+                // std::printf("[BONE_DBG] uma_data=0x%lx myRenderer=0x%lx nativeRenderer=0x%lx\n",
+                //             (unsigned long)uma_data, (unsigned long)my_renderer, (unsigned long)native_renderer);
+                // std::fflush(stdout);
             }
 
             // Probe blok pointer tulang di native SkinnedMeshRenderer jika tersedia
@@ -385,8 +385,8 @@ bool try_get_bone_transforms(int pid, uintptr_t ent, const Vector3& e_base,
                     }
                     if (found >= 5) {
                         if (boneDbg) {
-                            std::printf("[BONE_FOUND] %d tulang via nativeRenderer+0x%lx\n", found, (unsigned long)b_off);
-                            std::fflush(stdout);
+                            // std::printf("[BONE_FOUND] %d tulang via nativeRenderer+0x%lx\n", found, (unsigned long)b_off);
+                            // std::fflush(stdout);
                         }
                         return true;
                     }
@@ -404,9 +404,9 @@ bool try_get_bone_transforms(int pid, uintptr_t ent, const Vector3& e_base,
             try_read(pid, bone_dict + 0x20, dict_count);
 
             if (boneDbg) {
-                std::printf("[UMA_DICT] bone_dict=0x%lx entries=0x%lx count=%d\n",
-                            (unsigned long)bone_dict, (unsigned long)entries_arr, dict_count);
-                std::fflush(stdout);
+                // std::printf("[UMA_DICT] bone_dict=0x%lx entries=0x%lx count=%d\n",
+                //             (unsigned long)bone_dict, (unsigned long)entries_arr, dict_count);
+                // std::fflush(stdout);
             }
 
             if (is_valid_ptr(entries_arr) && dict_count >= 5 && dict_count <= 256) {
@@ -429,8 +429,8 @@ bool try_get_bone_transforms(int pid, uintptr_t ent, const Vector3& e_base,
                 }
                 if (found_dict >= 3) {
                     if (boneDbg) {
-                        std::printf("[BONE_FOUND] %d tulang via UMAData.animatedBonesTable\n", found_dict);
-                        std::fflush(stdout);
+                        // std::printf("[BONE_FOUND] %d tulang via UMAData.animatedBonesTable\n", found_dict);
+                        // std::fflush(stdout);
                     }
                     return true;
                 }
@@ -457,11 +457,15 @@ bool try_get_bone_transforms(int pid, uintptr_t ent, const Vector3& e_base,
 
             out_bones.clear();
             int found = 0;
+            float minY = FLT_MAX, maxY = -FLT_MAX;
             for (int i = 0; i < count && i < 33; ++i) {
                 uintptr_t child_tr = read_pointer(pid, items + static_cast<uintptr_t>(i) * 8ULL);
                 Vector3 pos{};
                 if (!read_transform_world_pos(pid, child_tr, pos)) continue;
                 if (pos.DistanceTo(e_base) > 3.5f) continue;
+
+                if (pos.y < minY) minY = pos.y;
+                if (pos.y > maxY) maxY = pos.y;
 
                 Vector2 screen{};
                 if (WorldToScreen(pos, view, proj, 1920.0f, 1080.0f, screen)) {
@@ -469,37 +473,59 @@ bool try_get_bone_transforms(int pid, uintptr_t ent, const Vector3& e_base,
                     found++;
                 }
             }
-            if (found >= 3) {
+            if (found >= 3 && (maxY - minY) > 0.35f) {
                 if (boneDbg) {
-                    std::printf("[BONE_ALT] %d tulang via native Transform+0x%lx\n", found, (unsigned long)c_off);
-                    std::fflush(stdout);
+                    // std::printf("[BONE_ALT] %d tulang via native Transform+0x%lx\n", found, (unsigned long)c_off);
+                    // std::fflush(stdout);
                 }
                 return true;
             }
         }
         if (boneDbg) {
-            std::printf("[BONE_ALT] root_tr_native=0x%lx belum menemukan m_Children valid\n", (unsigned long)root_tr_native);
-            std::fflush(stdout);
+            // std::printf("[BONE_ALT] root_tr_native=0x%lx belum menemukan m_Children valid\n", (unsigned long)root_tr_native);
+            // std::fflush(stdout);
         }
     }
 
     // =========================================================================
     // 3. FALLBACK B: Posisi tulang proporsional relatif dari e_base
-    //    Memakai indeks koneksi EspOverlayView (26=Head, 30=Neck, 35=Chest, 16=Mid, 21=Pelvis)
+    //    Memakai indeks koneksi EspOverlayView:
+    //    Spine: 26, 30, 35, 16, 17, 19, 21 | Bahu: 28, 34 | Pinggul: 37, 39
     // =========================================================================
-    struct RelBone { int idx; float dy; };
+    struct RelBone { int idx; float dx; float dy; };
     static const RelBone kRelBones[] = {
-        {26, 1.68f}, // Kepala
-        {30, 1.48f}, // Leher
-        {35, 1.32f}, // Dada Atas
-        {16, 1.15f}, // Pusat Dada
-        {17, 1.00f}, // Perut
-        {19, 0.90f}, // Pinggang
-        {21, 0.80f}  // Panggul
+        {26,  0.00f, 1.68f}, // Kepala
+        {30,  0.00f, 1.48f}, // Leher
+        {35,  0.00f, 1.32f}, // Dada Atas
+        {28, -0.24f, 1.32f}, // Bahu Kiri
+        {29, -0.29f, 1.06f}, // Siku Kiri
+        {31, -0.32f, 0.82f}, // Tangan Kiri
+        {34,  0.24f, 1.32f}, // Bahu Kanan
+        {36,  0.29f, 1.06f}, // Siku Kanan
+        {38,  0.32f, 0.82f}, // Tangan Kanan
+        {16,  0.00f, 1.15f}, // Pusat Dada
+        {17,  0.00f, 1.00f}, // Perut
+        {19,  0.00f, 0.90f}, // Pinggang
+        {21,  0.00f, 0.80f}, // Panggul
+        {37, -0.16f, 0.78f}, // Paha Kiri
+        {40, -0.17f, 0.42f}, // Betis/Lutut Kiri
+        {41, -0.18f, 0.05f}, // Kaki Kiri
+        {39,  0.16f, 0.78f}, // Paha Kanan
+        {42,  0.17f, 0.42f}, // Betis/Lutut Kanan
+        {43,  0.18f, 0.05f}  // Kaki Kanan
     };
+    // Arah kanan kamera (baris ke-0 viewMatrix) agar lebar kiri-kanan selalu sejajar layar
+    const float rx = view.m[0][0];
+    const float ry = view.m[0][1];
+    const float rz = view.m[0][2];
+
     out_bones.clear();
     for (const auto& rb : kRelBones) {
-        Vector3 wpos{ e_base.x, e_base.y + rb.dy, e_base.z };
+        Vector3 wpos{
+            e_base.x + rx * rb.dx,
+            e_base.y + ry * rb.dx + rb.dy,
+            e_base.z + rz * rb.dx
+        };
         Vector2 screen{};
         if (WorldToScreen(wpos, view, proj, 1920.0f, 1080.0f, screen)) {
             out_bones.push_back(BoneData{rb.idx, wpos, screen, true});
@@ -602,10 +628,10 @@ int main(int argc, char** argv) {
             if (!resolve_game_facade_static(pid, base, si)) {
                 static int sDbgTick = 0;
                 if (sDbgTick++ % 20 == 0) {
-                    std::printf("[STATIC_DBG] base=0x%lx typeInfo=0x%lx klass=0x%lx fields=0x%lx off=0x%x\n",
-                                (unsigned long)base, (unsigned long)si.typeInfo,
-                                (unsigned long)si.klass, (unsigned long)si.fields, si.fieldsOff);
-                    std::fflush(stdout);
+                    // std::printf("[STATIC_DBG] base=0x%lx typeInfo=0x%lx klass=0x%lx fields=0x%lx off=0x%x\n",
+                    //             (unsigned long)base, (unsigned long)si.typeInfo,
+                    //             (unsigned long)si.klass, (unsigned long)si.fields, si.fieldsOff);
+                    // std::fflush(stdout);
                 }
                 silentWait("NO_STATIC", 250000); continue;
             }
@@ -672,21 +698,21 @@ int main(int argc, char** argv) {
         // Ringkasan tahap + nilai tim lokal, dicetak tiap ~30 tick
         static int bootTick = 0;
         if (bootTick++ % 30 == 0) {
-            std::printf("[DBG_BOOT] pid=%d base=0x%lx static=0x%lx match=0x%lx dict=0x%lx count=%d local=%d players=%zu myT438=%d myMode=%u teamOk=%d myColor=%s\n",
-                        pid, (unsigned long)base, (unsigned long)gf_static, (unsigned long)match_game,
-                        (unsigned long)dict_ptr, count, (int)found_local, player_ptrs.size(),
-                        local_team, local_mode, (int)found_team,
-                        local_color.empty() ? "-" : local_color.c_str());
+            // std::printf("[DBG_BOOT] pid=%d base=0x%lx static=0x%lx match=0x%lx dict=0x%lx count=%d local=%d players=%zu myT438=%d myMode=%u teamOk=%d myColor=%s\n",
+            //             pid, (unsigned long)base, (unsigned long)gf_static, (unsigned long)match_game,
+            //             (unsigned long)dict_ptr, count, (int)found_local, player_ptrs.size(),
+            //             local_team, local_mode, (int)found_team,
+            //             local_color.empty() ? "-" : local_color.c_str());
             // Mentah byte 0x430..0x447 entity lokal untuk memetakan posisi field tim yang sebenarnya
-            if (local_ent) {
-                uint8_t raw[0x18]{};
-                if (read_bytes(pid, local_ent + 0x430, raw, sizeof(raw))) {
-                    std::printf("[LOCAL_RAW]");
-                    for (uint8_t b : raw) std::printf(" %02x", b);
-                    std::printf("\n");
-                }
-            }
-            std::fflush(stdout);
+            // if (local_ent) {
+            //     uint8_t raw[0x18]{};
+            //     if (read_bytes(pid, local_ent + 0x430, raw, sizeof(raw))) {
+            //         std::printf("[LOCAL_RAW]");
+            //         for (uint8_t b : raw) std::printf(" %02x", b);
+            //         std::printf("\n");
+            //     }
+            // }
+            // std::fflush(stdout);
         }
 
         // --- Matriks kamera POV ---
@@ -756,15 +782,14 @@ int main(int argc, char** argv) {
             else if (!strictColorMode && dist < 8.0f)                    skipReason = "SKIP=NEAR_SPAWN";
 
             if (teamDbgEnabled) {
-                std::string nmDbg = read_il2cpp_string(pid, read_pointer(pid, ent + 0x4a0));
-                if (nmDbg.empty()) nmDbg = get_object_class_name(pid, ent);
-                // [TEAM_DBG] Nama | T438=X mode=Y color=C | MyColor=D | dist=W | KEEP/SKIP
-                std::printf("[TEAM_DBG] %s | T438=%d mode=%u color=%s | MyColor=%s | dist=%.2f | %s\n",
-                            nmDbg.c_str(), enemyTeamOk ? enemy_team : -1, team_mode,
-                            color.empty() ? "-" : color.c_str(),
-                            local_color.empty() ? "-" : local_color.c_str(),
-                            dist, skipReason ? "SKIP" : "KEEP");
-                std::fflush(stdout);
+                // std::string nmDbg = read_il2cpp_string(pid, read_pointer(pid, ent + 0x4a0));
+                // if (nmDbg.empty()) nmDbg = get_object_class_name(pid, ent);
+                // std::printf("[TEAM_DBG] %s | T438=%d mode=%u color=%s | MyColor=%s | dist=%.2f | %s\n",
+                //             nmDbg.c_str(), enemyTeamOk ? enemy_team : -1, team_mode,
+                //             color.empty() ? "-" : color.c_str(),
+                //             local_color.empty() ? "-" : local_color.c_str(),
+                //             dist, skipReason ? "SKIP" : "KEEP");
+                // std::fflush(stdout);
             }
             if (skipReason) continue;
 

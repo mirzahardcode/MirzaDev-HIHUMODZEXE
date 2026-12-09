@@ -189,11 +189,11 @@
                             android:layout_width="match_parent"
                             android:layout_height="34dp"
                             android:checked="false"
-                            android:text="ESP Skeleton (Soon)"
-                            android:textColor="#8A948E"
+                            android:text="ESP Skeleton"
+                            android:textColor="#E6ECE9"
                             android:textSize="12sp"
-                            app:thumbTint="#606A64"
-                            app:trackTint="#1E2421" />
+                            app:thumbTint="@color/hm_accent"
+                            app:trackTint="#2A332E" />
                     </LinearLayout>
 
                     <!-- Compact Live Target Info -->

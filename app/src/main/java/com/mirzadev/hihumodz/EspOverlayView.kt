@@ -106,10 +106,20 @@ class EspOverlayView @JvmOverloads constructor(
         intArrayOf(19, 21),   // Pinggang -> Panggul
 
         intArrayOf(35, 28),   // Dada -> Bahu Kiri
-        intArrayOf(35, 34),   // Dada -> Bahu Kanan
+        intArrayOf(28, 29),   // Bahu Kiri -> Siku Kiri
+        intArrayOf(29, 31),   // Siku Kiri -> Tangan Kiri
 
-        intArrayOf(21, 37),   // Panggul -> Pinggul Kiri
-        intArrayOf(21, 39)    // Panggul -> Pinggul Kanan
+        intArrayOf(35, 34),   // Dada -> Bahu Kanan
+        intArrayOf(34, 36),   // Bahu Kanan -> Siku Kanan
+        intArrayOf(36, 38),   // Siku Kanan -> Tangan Kanan
+
+        intArrayOf(21, 37),   // Panggul -> Paha Kiri
+        intArrayOf(37, 40),   // Paha Kiri -> Betis/Lutut Kiri
+        intArrayOf(40, 41),   // Betis Kiri -> Kaki Kiri
+
+        intArrayOf(21, 39),   // Panggul -> Paha Kanan
+        intArrayOf(39, 42),   // Paha Kanan -> Betis/Lutut Kanan
+        intArrayOf(42, 43)    // Betis Kanan -> Kaki Kanan
     )
 
     // --- AimLine state (musuh terdekat, 1 target) ---
