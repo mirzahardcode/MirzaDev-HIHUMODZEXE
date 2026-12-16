@@ -99,10 +99,92 @@ class OverlayService : Service() {
         }
     }
 
+    private var skipScreenshotApplied = false
+
+    // Jalur persis Zytron: set eSkipScreenshot (0x40) di SurfaceControl window ESP.
+    // SurfaceControl diambil dari ViewRootImpl via reflection (hidden API) — di
+    // Android 15 kemungkinan diblokir utk targetSdk baru; kalau gagal, pemanggil
+    // fallback ke FLAG_SECURE. Hasilnya selalu ke-log tag StreamMode.
+    private fun trySetSkipScreenshot(enabled: Boolean): Boolean {
+        return try {
+            if (!::espOverlayView.isInitialized) return false
+            var attachInfo: Any? = null
+            var cls: Class<*>? = espOverlayView.javaClass
+            while (cls != null && attachInfo == null) {
+                try {
+                    val f = cls.getDeclaredField("mAttachInfo")
+                    f.isAccessible = true
+                    attachInfo = f.get(espOverlayView)
+                } catch (_: Exception) {
+                    cls = cls.superclass
+                }
+            }
+            if (attachInfo == null) {
+                Log.d("StreamMode", "skipScreenshot: attachInfo null (view belum attached?)")
+                return false
+            }
+            var viewRootImpl: Any? = null
+            var acls: Class<*>? = attachInfo.javaClass
+            while (acls != null && viewRootImpl == null) {
+                try {
+                    val f = acls.getDeclaredField("mViewRootImpl")
+                    f.isAccessible = true
+                    viewRootImpl = f.get(attachInfo)
+                } catch (_: Exception) {
+                    acls = acls.superclass
+                }
+            }
+            if (viewRootImpl == null) {
+                Log.d("StreamMode", "skipScreenshot: mViewRootImpl tidak terbaca (hidden API diblokir?)")
+                return false
+            }
+            var surfaceControl: Any? = null
+            var vcls: Class<*>? = viewRootImpl.javaClass
+            while (vcls != null && surfaceControl == null) {
+                try {
+                    val f = vcls.getDeclaredField("mSurfaceControl")
+                    f.isAccessible = true
+                    surfaceControl = f.get(viewRootImpl)
+                } catch (_: Exception) {
+                    vcls = vcls.superclass
+                }
+            }
+            if (surfaceControl == null) {
+                Log.d("StreamMode", "skipScreenshot: mSurfaceControl tidak terbaca (hidden API diblokir?)")
+                return false
+            }
+            val txClass = Class.forName("android.view.SurfaceControl\$Transaction")
+            val tx = txClass.getConstructor().newInstance()
+            val scClass = Class.forName("android.view.SurfaceControl")
+            val setSkip = txClass.getMethod(
+                "setSkipScreenshot",
+                scClass,
+                Boolean::class.javaPrimitiveType
+            )
+            setSkip.isAccessible = true
+            setSkip.invoke(tx, surfaceControl, enabled)
+            txClass.getMethod("apply").invoke(tx)
+            Log.d("StreamMode", "eSkipScreenshot applied = $enabled (jalur Zytron)")
+            true
+        } catch (e: Exception) {
+            Log.w("StreamMode", "setSkipScreenshot via reflection gagal, fallback FLAG_SECURE: $e")
+            false
+        }
+    }
+
     private fun applyStreamMode(enabled: Boolean) {
         streamModeEnabled = enabled
         if (!::espParams.isInitialized) return
-        espParams.flags = if (enabled) {
+        var usedSkip = false
+        if (enabled) {
+            usedSkip = trySetSkipScreenshot(true)
+            skipScreenshotApplied = usedSkip
+        } else if (skipScreenshotApplied) {
+            usedSkip = trySetSkipScreenshot(false)
+            skipScreenshotApplied = false
+        }
+        // Fallback publik: FLAG_SECURE hanya kalau jalur skip tidak berhasil
+        espParams.flags = if (enabled && !usedSkip) {
             espParams.flags or WindowManager.LayoutParams.FLAG_SECURE
         } else {
             espParams.flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
@@ -110,7 +192,7 @@ class OverlayService : Service() {
         if (::espOverlayView.isInitialized && espOverlayView.parent != null) {
             windowManager.updateViewLayout(espOverlayView, espParams)
         }
-        Log.d("StreamMode", "FLAG_SECURE on ESP overlay = $enabled")
+        Log.d("StreamMode", "StreamMode=$enabled skipScreenshot=$usedSkip FLAG_SECURE=${enabled && !usedSkip}")
     }
 
     private fun saveToggle(key: String, value: Boolean) {
@@ -225,6 +307,10 @@ class OverlayService : Service() {
         try {
             if (::espOverlayView.isInitialized && espOverlayView.parent == null) {
                 windowManager.addView(espOverlayView, espParams)
+                // View baru attached: kalau Stream Mode nyala, coba lagi jalur skip-nya
+                if (streamModeEnabled && !skipScreenshotApplied) {
+                    espOverlayView.post { applyStreamMode(true) }
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()
