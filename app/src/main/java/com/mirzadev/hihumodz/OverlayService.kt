@@ -82,7 +82,8 @@ class OverlayService : Service() {
     private var isDestroying = false
     private var lastDebugLogMs = 0L
     private var lastDebugSnapshot = ""
-    private var targetPackageName: String = "com.dts.freefiremax"
+    // Branch zytron-anti-detection-analysis: target = game lab sendiri buat uji anti-cheat
+    private var targetPackageName: String = "com.mirzadev.gameil2cpp"
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("hihu_modz_prefs", MODE_PRIVATE) }
@@ -543,7 +544,7 @@ class OverlayService : Service() {
     private fun detectRunningGamePackage(): String {
         val candidates = listOf(
             targetPackageName,
-            "com.dts.freefiremax",
+            "com.mirzadev.gameil2cpp",
         ).distinct()
 
         for (pkg in candidates) {
