@@ -57,6 +57,8 @@ class OverlayService : Service() {
         const val CHANNEL_ID = "overlay_channel"
         const val NOTIFICATION_ID = 1001
         const val ACTION_STATUS_CHANGE = "com.mirzadev.hihumodz.OVERLAY_STATUS_CHANGED"
+        const val ACTION_STREAM_MODE_CHANGED = "com.mirzadev.hihumodz.STREAM_MODE_CHANGED"
+        const val EXTRA_STREAM_ENABLED = "stream_enabled"
         var isRunning = false
             private set
     }
@@ -87,6 +89,29 @@ class OverlayService : Service() {
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("hihu_modz_prefs", MODE_PRIVATE) }
+
+    // Stream Mode: ESP disembunyikan dari screenshot/recording pakai FLAG_SECURE di window ESP
+    private var streamModeEnabled = false
+    private val streamModeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            val enabled = intent?.getBooleanExtra(EXTRA_STREAM_ENABLED, false) == true
+            uiHandler.post { applyStreamMode(enabled) }
+        }
+    }
+
+    private fun applyStreamMode(enabled: Boolean) {
+        streamModeEnabled = enabled
+        if (!::espParams.isInitialized) return
+        espParams.flags = if (enabled) {
+            espParams.flags or WindowManager.LayoutParams.FLAG_SECURE
+        } else {
+            espParams.flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
+        }
+        if (::espOverlayView.isInitialized && espOverlayView.parent != null) {
+            windowManager.updateViewLayout(espOverlayView, espParams)
+        }
+        Log.d("StreamMode", "FLAG_SECURE on ESP overlay = $enabled")
+    }
 
     private fun saveToggle(key: String, value: Boolean) {
         prefs.edit().putBoolean(key, value).apply()
@@ -156,6 +181,13 @@ class OverlayService : Service() {
         touchSlop = ViewConfiguration.get(this).scaledTouchSlop
 
         initEspOverlay()
+        applyStreamMode(prefs.getBoolean("stream_mode", false))
+        val streamFilter = android.content.IntentFilter(ACTION_STREAM_MODE_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(streamModeReceiver, streamFilter, RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(streamModeReceiver, streamFilter)
+        }
         initBubbleView()
         initPanelView()
 
@@ -1228,6 +1260,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         isDestroying = true
         isRunning = false
+        try { unregisterReceiver(streamModeReceiver) } catch (e: Exception) { e.printStackTrace() }
         notifyStatusChange()
 
         if (::switchEngine.isInitialized) {

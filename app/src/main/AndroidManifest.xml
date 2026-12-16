@@ -36,6 +36,12 @@
             android:theme="@style/Theme.HIHUMODZEXE"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="Pengaturan"
+            android:theme="@style/Theme.HIHUMODZEXE" />
+
         <service
             android:name=".OverlayService"
             android:exported="false"

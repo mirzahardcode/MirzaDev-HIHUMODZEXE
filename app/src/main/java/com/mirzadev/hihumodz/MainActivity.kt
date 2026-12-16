@@ -14,6 +14,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.ColorRes
@@ -35,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var viewStatusDot: View
     private lateinit var btnStartOverlay: Button
     private lateinit var btnCheckRoot: Button
+    private lateinit var btnSettings: ImageButton
 
     private var isRootGranted = false
     private val rootExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
@@ -71,6 +73,11 @@ class MainActivity : AppCompatActivity() {
         viewStatusDot = findViewById(R.id.viewStatusDot)
         btnStartOverlay = findViewById(R.id.btnStartOverlay)
         btnCheckRoot = findViewById(R.id.btnCheckRoot)
+        btnSettings = findViewById(R.id.btnSettings)
+
+        btnSettings.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
 
         btnStartOverlay.setOnClickListener {
             if (OverlayService.isRunning) {
