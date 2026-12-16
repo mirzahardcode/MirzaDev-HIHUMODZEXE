@@ -14,6 +14,9 @@
 #include <vector>
 #include <algorithm>
 #include <csignal>
+#include <ctime>
+#include <atomic>
+#include <thread>
 
 constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa872380;
 constexpr uintptr_t OFFSET_STATIC_FIELDS     = 0xB8;
@@ -22,7 +25,7 @@ constexpr uintptr_t MIN_USER_ADDR_64         = 0x1000000000ULL;
 struct Vector3 { float x, y, z; float DistanceTo(const Vector3& o) const { float dx=x-o.x, dy=y-o.y, dz=z-o.z; return std::sqrt(dx*dx+dy*dy+dz*dz); } };
 struct Vector2 { float x, y; };
 struct Matrix4x4 { float m[4][4]; };
-struct EnemyInfo { std::string name; uint16_t health; Vector3 pos; Vector3 base; float distance; };
+struct EnemyInfo { std::string name; uint16_t health; Vector3 pos; Vector3 base; float distance; uintptr_t base_ent; };
 
 inline bool is_valid_ptr(uintptr_t ptr) {
     return ptr >= MIN_USER_ADDR_64 &&
@@ -115,6 +118,308 @@ bool try_get_player_hp(int pid, uintptr_t ent_ptr, uint16_t& out_hp) {
     uintptr_t data = read_pointer(pid, pool + 0x10); if (!is_valid_ptr(data)) return false;
     uintptr_t rep0 = read_pointer(pid, data + 0x20); if (!is_valid_ptr(rep0)) return false;
     return try_read(pid, rep0 + 0x18, out_hp);
+}
+
+bool write_bytes(int pid, uintptr_t remote_addr, const void* local_buf, size_t size) {
+    if (pid <= 0 || size == 0 || !is_valid_ptr(remote_addr) || local_buf == nullptr) return false;
+    struct iovec local_iov { const_cast<void*>(local_buf), size };
+    struct iovec remote_iov { reinterpret_cast<void*>(remote_addr), size };
+    ssize_t nwrite = process_vm_writev(pid, &local_iov, 1, &remote_iov, 1, 0);
+    return nwrite == static_cast<ssize_t>(size);
+}
+
+struct Quaternion { float x, y, z, w; };
+
+Quaternion CalcLookRotation(Vector3 from, Vector3 to) {
+    Vector3 forward = { to.x - from.x, to.y - from.y, to.z - from.z };
+    float len = std::sqrt(forward.x*forward.x + forward.y*forward.y + forward.z*forward.z);
+    if (len > 0.0001f) {
+        forward.x /= len; forward.y /= len; forward.z /= len;
+    }
+
+    Vector3 up = { 0.0f, 1.0f, 0.0f };
+    Vector3 right = {
+        up.y * forward.z - up.z * forward.y,
+        up.z * forward.x - up.x * forward.z,
+        up.x * forward.y - up.y * forward.x
+    };
+    float rlen = std::sqrt(right.x*right.x + right.y*right.y + right.z*right.z);
+    if (rlen > 0.0001f) {
+        right.x /= rlen; right.y /= rlen; right.z /= rlen;
+    }
+
+    up = {
+        forward.y * right.z - forward.z * right.y,
+        forward.z * right.x - forward.x * right.z,
+        forward.x * right.y - forward.y * right.x
+    };
+
+    float m00 = right.x, m01 = up.x, m02 = forward.x;
+    float m10 = right.y, m11 = up.y, m12 = forward.y;
+    float m20 = right.z, m21 = up.z, m22 = forward.z;
+
+    Quaternion q;
+    float trace = m00 + m11 + m22;
+    if (trace > 0) {
+        float s = 0.5f / std::sqrt(trace + 1.0f);
+        q.w = 0.25f / s;
+        q.x = (m21 - m12) * s;
+        q.y = (m02 - m20) * s;
+        q.z = (m10 - m01) * s;
+    } else {
+        if (m00 > m11 && m00 > m22) {
+            float s = 2.0f * std::sqrt(1.0f + m00 - m11 - m22);
+            q.w = (m21 - m12) / s;
+            q.x = 0.25f * s;
+            q.y = (m01 + m10) / s;
+            q.z = (m02 + m20) / s;
+        } else if (m11 > m22) {
+            float s = 2.0f * std::sqrt(1.0f + m11 - m00 - m22);
+            q.w = (m02 - m20) / s;
+            q.x = (m01 + m10) / s;
+            q.y = 0.25f * s;
+            q.z = (m12 + m21) / s;
+        } else {
+            float s = 2.0f * std::sqrt(1.0f + m22 - m00 - m11);
+            q.w = (m10 - m01) / s;
+            q.x = (m02 + m20) / s;
+            q.y = (m12 + m21) / s;
+            q.z = 0.25f * s;
+        }
+    }
+    return q;
+}
+
+bool get_zytron_bone_pos(int pid, uintptr_t player_ptr, uintptr_t offset, Vector3& out_pos) {
+    // Jalur daemon (get_bone_world_position di libsocket_decrypted.so), BUKAN baca Vec3 langsung:
+    //   bonePtr      = *(player + offset)          (managed bone object)
+    //   nativeTr     = *(bonePtr + 0x10)           (m_CachedPtr -> native Transform)
+    //   hierarchy    = *(nativeTr + 0x38)
+    //   transforms   = *(hierarchy + 0x18)         (array TRS, stride 0x30)
+    //   parentIdx    = *(hierarchy + 0x20)         (int32 array)
+    //   idx          = *(int32*)(nativeTr + 0x40)  (indeks node tulang ini)
+    //   worldPos     = komposisi hierarchy: pos awal dari TRS node, lalu tiap parent
+    //                  pos = rotasiQuat(parent) * pos + translasiParent, maks 49 level.
+    // TRS 0x30: floats [0..2]=translasi, [4..7]=quaternion (x,y,z,w), sisanya scale/padding.
+    if (!is_valid_ptr(player_ptr) || offset == 0) return false;
+
+    uintptr_t bone_ptr = read_pointer(pid, player_ptr + offset);
+    if (!is_valid_ptr(bone_ptr)) return false;
+    uintptr_t native_tr = read_pointer(pid, bone_ptr + 0x10);
+    if (!is_valid_ptr(native_tr)) return false;
+    // Level ekstra (call-site daemon): nodeA = *(native+0x10); hierarchy/idx dibaca dari nodeA.
+    uintptr_t nodeA = read_pointer(pid, native_tr + 0x10);
+    if (!is_valid_ptr(nodeA)) return false;
+    native_tr = nodeA;
+    uintptr_t hierarchy = read_pointer(pid, native_tr + 0x38);
+    if (!is_valid_ptr(hierarchy)) return false;
+    uintptr_t transforms = read_pointer(pid, hierarchy + 0x18);
+    uintptr_t indices = read_pointer(pid, hierarchy + 0x20);
+    if (!is_valid_ptr(transforms) || !is_valid_ptr(indices)) return false;
+
+    int32_t idx = 0;
+    if (!try_read(pid, native_tr + 0x40, idx)) return false;
+
+    float first[12] = {0};
+    if (!read_bytes(pid, transforms + (uintptr_t)(uint32_t)idx * 0x30, first, 12 * sizeof(float))) return false;
+    Vector3 pos{first[0], first[1], first[2]};
+
+    auto read_parent_idx = [&](int32_t i, int32_t& out) -> bool {
+        return try_read(pid, indices + (uintptr_t)(uint32_t)i * 4, out);
+    };
+    int32_t parent = -1;
+    if (!read_parent_idx(idx, parent)) return false;
+
+    for (int depth = 0; depth < 49 && parent >= 0; depth++) {
+        float trs[12] = {0};
+        if (!read_bytes(pid, transforms + (uintptr_t)(uint32_t)parent * 0x30, trs, 12 * sizeof(float))) return false;
+        float qx = trs[4], qy = trs[5], qz = trs[6], qw = trs[7];
+        // Scale parent WAJIB diterapkan sebelum rotasi (node root rig scale ~1.5033;
+        // tanpa ini seluruh skeleton menyusut ke arah root -> stickman mini).
+        float x = pos.x * trs[8], y = pos.y * trs[9], z = pos.z * trs[10];
+        float m00 = 1.0f - 2.0f * (qy * qy + qz * qz);
+        float m01 = 2.0f * (qx * qy - qz * qw);
+        float m02 = 2.0f * (qx * qz + qy * qw);
+        float m10 = 2.0f * (qx * qy + qz * qw);
+        float m11 = 1.0f - 2.0f * (qx * qx + qz * qz);
+        float m12 = 2.0f * (qy * qz - qx * qw);
+        float m20 = 2.0f * (qx * qz - qy * qw);
+        float m21 = 2.0f * (qy * qz + qx * qw);
+        float m22 = 1.0f - 2.0f * (qx * qx + qy * qy);
+        pos.x = m00 * x + m01 * y + m02 * z + trs[0];
+        pos.y = m10 * x + m11 * y + m12 * z + trs[1];
+        pos.z = m20 * x + m21 * y + m22 * z + trs[2];
+        if (!read_parent_idx(parent, parent)) return false;
+    }
+
+    if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) return false;
+    if (pos.x == 0.0f && pos.y == 0.0f && pos.z == 0.0f) return false;
+    out_pos = pos;
+    return true;
+}
+
+Vector3 get_aim_target(int pid, uintptr_t ent, int mode, const Vector3& fallback_base) {
+    Vector3 head{0,0,0}, body{0,0,0}, root{0,0,0};
+    bool has_head = get_zytron_bone_pos(pid, ent, 0x6a8, head);
+    bool has_body = get_zytron_bone_pos(pid, ent, 0x6b0, body);
+    bool has_root = get_zytron_bone_pos(pid, ent, 0x6d0, root);
+
+    if (mode == 0) { // Mode 0 (Unsafe Headshot)
+        if (has_head) return head;
+        Vector3 fb = fallback_base; fb.y += 1.7f; return fb;
+    } else if (mode == 2) { // Mode 2 (Safe Bodyshot)
+        if (has_root) return root;
+        if (has_body) return body;
+        Vector3 fb = fallback_base; fb.y += 1.0f; return fb;
+    } else { // Mode 1 (Safe Body+Head): target = head + (body - head) * 0.35f
+        if (has_head && has_body) {
+            Vector3 target;
+            target.x = head.x + (body.x - head.x) * 0.35f;
+            target.y = head.y + (body.y - head.y) * 0.35f;
+            target.z = head.z + (body.z - head.z) * 0.35f;
+            return target;
+        }
+        if (has_head) return head;
+        if (has_body) return body;
+        Vector3 fb = fallback_base; fb.y += 1.4f; return fb;
+    }
+}
+
+bool read_aimsilent_enabled() {
+    std::ifstream f("/data/local/tmp/hihu_aimsilent.txt");
+    if (!f.is_open()) return true;  // file belum ada: perilaku lama (selalu aktif)
+    std::string s;
+    if (!std::getline(f, s) || s.empty()) return true;
+    return s[0] != '0';
+}
+
+int read_aim_mode() {
+    std::ifstream f("/data/local/tmp/hihu_aim_mode.txt");
+    if (!f.is_open()) return 1; // Default mode 1 (Safe Body+Head)
+    std::string mode_str;
+    if (std::getline(f, mode_str)) {
+        if (!mode_str.empty()) {
+            if (mode_str[0] == '0') return 0;
+            if (mode_str[0] == '2') return 2;
+        }
+    }
+    return 1;
+}
+
+// --- FOV + head% config (file, biar bisa dituning dari adb shell tanpa rebuild) ---
+// Zytron: DAT_002ccd70 = radius FOV (pixel, dibandingkan ke jarak layar ke crosshair),
+//         DAT_002ccd78 = headshot % untuk roll rand() di aim_silent_thread.
+float read_fov_radius() {
+    std::ifstream f("/data/local/tmp/hihu_fov.txt");
+    if (!f.is_open()) return 300.0f; // default 300px di basis 1920x1080
+    float v = 300.0f;
+    if (!(f >> v) || !std::isfinite(v)) return 300.0f;
+    if (v < 0.0f) v = 0.0f;          // 0 = FOV off (nggak ada target yg lolos, sama kayak Zytron)
+    if (v > 2000.0f) v = 2000.0f;
+    return v;
+}
+
+int read_head_pct() {
+    std::ifstream f("/data/local/tmp/hihu_headpct.txt");
+    if (!f.is_open()) return 50;
+    int v = 50;
+    if (!(f >> v)) return 50;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    return v;
+}
+
+static long long monotonic_ns() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+// --- Shared state scanner (main loop) -> aim thread (niru DAT_00358e00/e08 + DAT_00359220 Zytron) ---
+static std::atomic<int> g_aim_pid{0};
+static std::atomic<uintptr_t> g_aim_local{0};
+static std::atomic<uintptr_t> g_aim_target{0};
+static std::atomic<bool> g_aim_target_active{false};
+
+// aim_silent_thread (libsocket_decrypted.so @0x15a670): busy-loop sched_yield, BUKAN nebeng loop 30 FPS.
+// Aktif hanya kalau silent enabled + target aktif; target mati (byte +0x7c) -> sleep 1ms; nggak aktif -> 50ms.
+// Roll head/body tiap ganti target / >201ms: rand()%100 < headPct (mode 0/2 = paksa kepala/badan).
+// gunPos dari aimObj+0x4c, kalau nol fallback +0x40. delta raw (bonePos - gunPos) -> +0x40 dan +0xd0.
+[[noreturn]] static void aim_silent_thread_fn() {
+    bool seeded = false;
+    bool enabled = false;
+    int aim_mode = 1;
+    int head_pct = 50;
+    long long last_cfg_ns = 0;
+    uintptr_t last_target = 0;
+    long long last_roll_ns = 0;
+    bool roll_head = true;
+
+    while (true) {
+        long long now_ns = monotonic_ns();
+        if (now_ns - last_cfg_ns > 50000000LL) { // baca file config maks ~20x/detik, jangan tiap spin
+            enabled = read_aimsilent_enabled();
+            aim_mode = read_aim_mode();
+            head_pct = read_head_pct();
+            last_cfg_ns = now_ns;
+        }
+
+        int pid = g_aim_pid.load(std::memory_order_relaxed);
+        uintptr_t local_ent = g_aim_local.load(std::memory_order_relaxed);
+        uintptr_t target = g_aim_target.load(std::memory_order_relaxed);
+        if (!enabled || pid <= 0 || !is_valid_ptr(local_ent) || !is_valid_ptr(target) ||
+            !g_aim_target_active.load(std::memory_order_relaxed)) {
+            usleep(50000); // 50ms, sama kayak cabang inactive Zytron
+            continue;
+        }
+
+        uint8_t dead = 0;
+        if (!try_read(pid, target + 0x7c, dead) || dead != 0) {
+            usleep(1000); // 1ms, sama kayak cabang target mati Zytron
+            continue;
+        }
+
+        if (target != last_target || now_ns - last_roll_ns > 200999999LL) {
+            if (!seeded) { srand((unsigned)time(nullptr)); seeded = true; }
+            last_target = target;
+            last_roll_ns = now_ns;
+            if (aim_mode == 0)      roll_head = true;
+            else if (aim_mode == 2) roll_head = false;
+            else                    roll_head = (rand() % 100 < head_pct);
+        }
+
+        Vector3 bone_pos{};
+        bool has_bone = false;
+        float h_off = 0.0f;
+        if (roll_head) { has_bone = get_zytron_bone_pos(pid, target, 0x6a8, bone_pos); h_off = 0.04f; }
+        else           { has_bone = get_zytron_bone_pos(pid, target, 0x6b8, bone_pos); h_off = -0.08f; }
+        if (!has_bone) { sched_yield(); continue; }
+
+        uintptr_t aim_obj = read_pointer(pid, local_ent + 0xe58);
+        if (!is_valid_ptr(aim_obj)) aim_obj = read_pointer(pid, local_ent + 0xe50);
+        if (!is_valid_ptr(aim_obj)) { sched_yield(); continue; }
+
+        Vector3 gun_pos{0, 0, 0};
+        if (!try_read(pid, aim_obj + 0x4c, gun_pos)) { sched_yield(); continue; }
+        if (gun_pos.x == 0.0f && gun_pos.y == 0.0f && gun_pos.z == 0.0f) {
+            // Fallback Zytron: +0x4c nol -> baca arah di +0x40 sebagai sumber vec
+            if (!try_read(pid, aim_obj + 0x40, gun_pos)) { sched_yield(); continue; }
+        }
+        if (!std::isfinite(gun_pos.x) || !std::isfinite(gun_pos.y) || !std::isfinite(gun_pos.z) ||
+            (gun_pos.x == 0.0f && gun_pos.y == 0.0f && gun_pos.z == 0.0f)) {
+            sched_yield();
+            continue;
+        }
+
+        Vector3 delta{bone_pos.x - gun_pos.x, bone_pos.y + h_off - gun_pos.y, bone_pos.z - gun_pos.z};
+        if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z)) {
+            sched_yield();
+            continue;
+        }
+        write_bytes(pid, aim_obj + 0x40, &delta, sizeof(Vector3));
+        write_bytes(pid, aim_obj + 0xd0, &delta, sizeof(Vector3));
+        sched_yield();
+    }
 }
 
 // Batch 6: identitas class Unity lewat Il2Cpp klass -> name pointer.
@@ -594,6 +899,7 @@ static Matrix4x4 TransposeM(const Matrix4x4& a) {
 
 int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
+    std::thread(aim_silent_thread_fn).detach(); // niruin thread spawn Zytron (FUN_0012110c -> LAB_0015a66c)
     const std::string pkg = (argc > 1) ? argv[1] : "com.dts.freefiremax";
     const float yOffset = (argc > 3) ? static_cast<float>(std::atof(argv[3])) : 1.1f; // meter Y ke titik badan
     int pid = -1; uintptr_t base = 0, gf_static = 0;
@@ -750,9 +1056,18 @@ int main(int argc, char** argv) {
         const bool teamDbgEnabled = (teamDbgTick++ % 10 == 0); // throttle ~3x/detik
 
         // AimLine = musuh terdekat (cikal bakal aimbot); ESP Line = semua musuh valid.
-        EnemyInfo nearest{"None", 0, {0,0,0}, {0,0,0}, FLT_MAX};
+        EnemyInfo nearest{"None", 0, {0,0,0}, {0,0,0}, FLT_MAX, 0};
         bool found_enemy = false;
         bool anyEnemy = false;
+
+        // Silent-aim target ala Zytron (scanner_select_target): BUKAN 3D-terdekat, tapi
+        // posisi layar kepala paling dekat ke tengah layar/crosshair, dan hanya kalau
+        // jarak pixel-nya < radius FOV. bestFovDist mulai dari radius (Zytron: best=FLT_MAX
+        // lalu tolak kalau >= config FOV -- efeknya sama).
+        float fov_radius = read_fov_radius();
+        EnemyInfo fov_target{"None", 0, {0,0,0}, {0,0,0}, FLT_MAX, 0};
+        bool fov_found = false;
+        float best_fov_dist = fov_radius;
 
         for (uintptr_t ent : player_ptrs) {
             uint8_t dead = 0; if (!try_read(pid, ent + 0x7c, dead) || dead != 0) continue;
@@ -793,24 +1108,31 @@ int main(int argc, char** argv) {
                 ScanBones(pid, ent);
             }
 
-            Vector3 e_pos = e_base;
-            e_pos.y += yOffset;
+            uint32_t xpose = 0;
+            try_read(pid, ent + 0x78, xpose);
 
-            // AimLine: simpan musuh terdekat (tidak bergantung apakah terlihat di layar)
-            if (dist < nearest.distance) {
-                uint16_t hpN = 0;
-                bool hpOk = try_get_player_hp(pid, ent, hpN);
-                nearest.distance = dist;
-                nearest.pos      = e_pos;
-                nearest.base     = e_base;
-                nearest.name     = read_il2cpp_string(pid, read_pointer(pid, ent + 0x4a0));
-                nearest.health   = hpOk ? hpN : 0;
-                found_enemy      = true;
-            }
+            // CATATAN: pemilihan nearest + FOV dipindah ke BAWAH, setelah cek postur tulang.
+            // Versi lama men-set nearest sebelum cek postur -> musuh berpostur nggak valid
+            // (yg kena `continue` di bawah) tetap bisa jadi target silent aim. Itu bug.
 
-            // Batch 3: kepala (e_base + 1.7m) dan kaki (e_base). e_pos (dada) tetap untuk AimLine.
-            Vector3 head_pos = e_base; head_pos.y += 1.7f;
+            // Semua tulang dihitung SEKALI per musuh per frame (dipakai box + skeleton).
+            // Box sekarang dari tulang asli: atas=kepala(0x6a8), bawah=kaki terendah(0x6e0/0x6e8),
+            // jadi otomatis ngikutin jongkok/tiarap/jauh (perspektif W2S), bukan hardcoded +1.7m.
+            uintptr_t zyt_offsets[] = {0x6a8, 0x6b8, 0x6b0, 0x710, 0x718, 0x728, 0x720, 0x6e0, 0x6e8};
+            Vector3 boneWorld[9]{};
+            bool boneOk[9]{};
+            for (int b = 0; b < 9; b++) boneOk[b] = get_zytron_bone_pos(pid, ent, zyt_offsets[b], boneWorld[b]);
+
+            // Skip render musuh yang tidak valid posturnya (ala daemon FUN_00121d64:
+            // kepala harus wajar di atas dada). Bukan raycast tembok — oklusi tembok
+            // sejati tidak bisa dideteksi dari baca memori eksternal.
+            if (boneOk[0] && boneOk[1] && std::fabs(boneWorld[0].y - boneWorld[1].y) >= 0.55f) continue;
+
+            Vector3 head_pos = boneOk[0] ? boneWorld[0] : Vector3{e_base.x, e_base.y + 1.7f, e_base.z};
             Vector3 foot_pos = e_base;
+            if (boneOk[7] && boneOk[8])      foot_pos = boneWorld[7].y < boneWorld[8].y ? boneWorld[7] : boneWorld[8];
+            else if (boneOk[7])              foot_pos = boneWorld[7];
+            else if (boneOk[8])              foot_pos = boneWorld[8];
 
             Vector2 sp_head{-1.0f, -1.0f};
             Vector2 sp_foot{-1.0f, -1.0f};
@@ -821,6 +1143,40 @@ int main(int argc, char** argv) {
             std::string nm = read_il2cpp_string(pid, read_pointer(pid, ent + 0x4a0));
             if (nm.empty()) nm = get_object_class_name(pid, ent);
             nm = sanitize(nm); if (nm.empty()) nm = "UNKNOWN";
+
+            // AimLine fallback: musuh 3D-terdekat di antara yg lolos cek postur.
+            if (dist < nearest.distance) {
+                Vector3 fallback_aim = e_base;
+                if (xpose == 1)      fallback_aim.y += 1.45f;
+                else if (xpose == 2) fallback_aim.y += 0.40f;
+                else                 fallback_aim.y += 1.62f;
+
+                nearest.distance = dist;
+                nearest.pos      = fallback_aim;
+                nearest.base     = e_base;
+                nearest.name     = nm;
+                nearest.health   = hp;
+                nearest.base_ent = ent;
+                found_enemy      = true;
+            }
+
+            // Target silent aim (FOV): jarak pixel posisi layar kepala ke tengah layar
+            // (960,540 di basis 1920x1080). Syarat head_ok = W2S sukses (bukan di belakang kamera).
+            if (head_ok) {
+                float dx = sp_head.x - 960.0f;
+                float dy = sp_head.y - 540.0f;
+                float screen_dist = std::sqrt(dx * dx + dy * dy);
+                if (std::isfinite(screen_dist) && screen_dist < best_fov_dist) {
+                    best_fov_dist = screen_dist;
+                    fov_target.distance = dist;
+                    fov_target.pos      = head_pos;
+                    fov_target.base     = e_base;
+                    fov_target.name     = nm;
+                    fov_target.health   = hp;
+                    fov_target.base_ent = ent;
+                    fov_found           = true;
+                }
+            }
 
             if (head_ok && foot_ok &&
                 sp_head.x >= -240.0f && sp_head.x <= 2160.0f && sp_head.y >= -135.0f && sp_head.y <= 1215.0f &&
@@ -833,30 +1189,56 @@ int main(int argc, char** argv) {
                 anyEnemy = true;
             }
 
-            // Ekstraksi array m_bones (+0x28) & WorldToScreen tiap sendi tulang
-            std::vector<BoneData> enemy_bones;
-            if (found_matrix && try_get_bone_transforms(pid, ent, e_base, viewMatrix, projMatrix, enemy_bones)) {
-                for (const auto& b : enemy_bones) {
-                    if (b.visible) {
-                        std::printf("BONE|%s|%d|%.1f|%.1f\n", nm.c_str(), b.index, b.screenPos.x, b.screenPos.y);
-                        anyEnemy = true;
-                    }
+            // EKSTRAKSI BONE ZYTRON (9 Titik) — pakai boneWorld/boneOk yang sama dengan box
+            for (int b_idx = 0; b_idx < 9; b_idx++) {
+                if (!boneOk[b_idx]) continue;
+                Vector2 bone_screen;
+                if (found_matrix && WorldToScreen(boneWorld[b_idx], viewMatrix, projMatrix, 1920.0f, 1080.0f, bone_screen)) {
+                    std::printf("BONE|%s|%d|%.1f|%.1f\n", nm.c_str(), b_idx, bone_screen.x, bone_screen.y);
+                    anyEnemy = true;
                 }
             }
 
             std::fflush(stdout);
         }
 
-        // Output AimLine (format lama 6 field) untuk musuh terdekat
-        if (found_enemy) {
-            std::string sn = sanitize(nearest.name); if (sn.empty()) sn = "UNKNOWN";
-            Vector2 sp{-1.0f, -1.0f};
-            bool w2s_ok = found_matrix && WorldToScreen(nearest.pos, viewMatrix, projMatrix, 1920.0f, 1080.0f, sp);
+        // Output AimLine (format lama 6 field). Target yg ditampilkan = target FOV kalau ada,
+        // fallback ke musuh 3D-terdekat (nearest) biar AimLine tetap jalan di luar FOV.
+        {
+            const EnemyInfo& aim_line_target = fov_found ? fov_target : nearest;
+            bool has_aim_line = fov_found || found_enemy;
+            if (has_aim_line) {
+                std::string sn = sanitize(aim_line_target.name); if (sn.empty()) sn = "UNKNOWN";
+                Vector2 sp{-1.0f, -1.0f};
+                bool w2s_ok = found_matrix && WorldToScreen(aim_line_target.pos, viewMatrix, projMatrix, 1920.0f, 1080.0f, sp);
 
-            if (!found_matrix || !w2s_ok)
-                std::printf("%s|%u|NO_CAM|NO_CAM|0.0|%.2f\n", sn.c_str(), nearest.health, nearest.distance);
-            else
-                std::printf("%s|%u|%.1f|%.1f|0.0|%.2f\n", sn.c_str(), nearest.health, sp.x, sp.y, nearest.distance);
+                if (!found_matrix || !w2s_ok)
+                    std::printf("%s|%u|NO_CAM|NO_CAM|0.0|%.2f\n", sn.c_str(), aim_line_target.health, aim_line_target.distance);
+                else
+                    std::printf("%s|%u|%.1f|%.1f|0.0|%.2f\n", sn.c_str(), aim_line_target.health, sp.x, sp.y, aim_line_target.distance);
+            }
+        }
+
+        // Scanner role (niru Zytron): publish target FOV ke aim thread lewat shared state.
+        // Penulisan delta-nya dikerjakan aim_silent_thread_fn (busy-loop), BUKAN di loop 30 FPS ini.
+        g_aim_pid.store(pid, std::memory_order_relaxed);
+        g_aim_local.store(local_ent, std::memory_order_relaxed);
+        g_aim_target.store(fov_found ? fov_target.base_ent : 0, std::memory_order_relaxed);
+        g_aim_target_active.store(fov_found, std::memory_order_relaxed);
+
+        // Radius FOV buat buletan di overlay Kotlin (basis 1920x1080, Kotlin yg scale ke layar HP)
+        std::printf("FOV|%.1f\n", fov_radius);
+
+        {
+            static int fovDbgTick = 0;
+            if (fovDbgTick++ % 30 == 0) {
+                std::printf("[FOV_DBG] found=%d target=%s screenDist=%.1f radius=%.1f nearest3D=%s dist3D=%.2f matrix=%d\n",
+                            fov_found ? 1 : 0,
+                            fov_found ? fov_target.name.c_str() : "-",
+                            fov_found ? best_fov_dist : -1.0f, fov_radius,
+                            found_enemy ? nearest.name.c_str() : "-", nearest.distance,
+                            found_matrix ? 1 : 0);
+            }
         }
 
         // Selalu flush tiap tick; tanpa musuh sama sekali, tunggu beberapa tick baru kirim WAITING.

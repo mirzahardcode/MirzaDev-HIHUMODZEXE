@@ -380,22 +380,22 @@
                             android:layout_width="match_parent"
                             android:layout_height="34dp"
                             android:checked="false"
-                            android:text="Aimbot (Soon)"
-                            android:textColor="#8A948E"
+                            android:text="Aimbot Normal"
+                            android:textColor="#E6ECE9"
                             android:textSize="12sp"
-                            app:thumbTint="#606A64"
-                            app:trackTint="#1E2421" />
+                            app:thumbTint="@color/hm_accent"
+                            app:trackTint="#2A332E" />
 
                         <androidx.appcompat.widget.SwitchCompat
                             android:id="@+id/switchAimSilent"
                             android:layout_width="match_parent"
                             android:layout_height="34dp"
                             android:checked="false"
-                            android:text="AimSilent (Soon)"
-                            android:textColor="#8A948E"
+                            android:text="Aimbot Silent"
+                            android:textColor="#E6ECE9"
                             android:textSize="12sp"
-                            app:thumbTint="#606A64"
-                            app:trackTint="#1E2421" />
+                            app:thumbTint="@color/hm_accent"
+                            app:trackTint="#2A332E" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -419,26 +419,33 @@
                             android:id="@+id/rgAimTarget"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:orientation="horizontal">
+                            android:orientation="vertical">
 
                             <RadioButton
                                 android:id="@+id/rbTargetHead"
-                                android:layout_width="0dp"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_weight="1"
+                                android:buttonTint="@color/hm_accent"
+                                android:text="Headshot (Unsafe)"
+                                android:textColor="#E6ECE9"
+                                android:textSize="12sp" />
+
+                            <RadioButton
+                                android:id="@+id/rbTargetSafe"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
                                 android:buttonTint="@color/hm_accent"
                                 android:checked="true"
-                                android:text="Head"
+                                android:text="Safe (Body+Head)"
                                 android:textColor="#E6ECE9"
                                 android:textSize="12sp" />
 
                             <RadioButton
                                 android:id="@+id/rbTargetBody"
-                                android:layout_width="0dp"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_weight="1"
                                 android:buttonTint="@color/hm_accent"
-                                android:text="Body"
+                                android:text="Bodyshot (Safe)"
                                 android:textColor="#E6ECE9"
                                 android:textSize="12sp" />
                         </RadioGroup>

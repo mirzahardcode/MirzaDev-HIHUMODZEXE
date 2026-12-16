@@ -126,6 +126,8 @@ class OverlayService : Service() {
     private lateinit var switchEspHealth: SwitchCompat
     private lateinit var switchEspName: SwitchCompat
     private lateinit var switchEspSkeleton: SwitchCompat
+    private lateinit var switchAimbot: SwitchCompat
+    private lateinit var switchAimSilent: SwitchCompat
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -361,6 +363,36 @@ class OverlayService : Service() {
         switchEspHealth = panelView.findViewById(R.id.switchEspHealth)
         switchEspName = panelView.findViewById(R.id.switchEspName)
         switchEspSkeleton = panelView.findViewById(R.id.switchEspSkeleton)
+        switchAimbot = panelView.findViewById(R.id.switchAimbot)
+        switchAimSilent = panelView.findViewById(R.id.switchAimSilent)
+
+        // Cleaning buat test: default OFF semua toggle, abaikan prefs lama
+        switchAimbot.isChecked = false
+        switchAimSilent.isChecked = false
+
+        switchAimbot.setOnCheckedChangeListener { _, isChecked ->
+            saveToggle("aimbot_normal", isChecked)
+            logToggles()
+        }
+
+        switchAimSilent.setOnCheckedChangeListener { _, isChecked ->
+            saveToggle("aimbot_silent", isChecked)
+            writeAimSilentEnabled(isChecked)
+            logToggles()
+        }
+        writeAimSilentEnabled(switchAimSilent.isChecked)
+
+        val rgAimTarget = panelView.findViewById<RadioGroup>(R.id.rgAimTarget)
+        rgAimTarget?.setOnCheckedChangeListener { _, checkedId ->
+            val mode = when (checkedId) {
+                R.id.rbTargetHead -> "0"
+                R.id.rbTargetSafe -> "1"
+                R.id.rbTargetBody -> "2"
+                else -> "1"
+            }
+            writeAimMode(mode)
+        }
+        writeAimMode("1")
 
         clearTargetDisplay("IDLE", 0xFFAAAAAA.toInt())
 
@@ -372,13 +404,13 @@ class OverlayService : Service() {
 
         setupEngineSwitchListener()
 
-        // Restore saved toggle states from SharedPreferences
-        switchAimLine.isChecked = prefs.getBoolean("aim_line", false)
-        switchEspLine.isChecked = prefs.getBoolean("esp_line", false)
-        switchEspBox.isChecked = prefs.getBoolean("esp_box", false)
-        switchEspHealth.isChecked = prefs.getBoolean("esp_health", false)
-        switchEspName.isChecked = prefs.getBoolean("esp_name", false)
-        switchEspSkeleton.isChecked = prefs.getBoolean("esp_skeleton", false)
+        // Default OFF semua toggle (jangan restore dari SharedPreferences, biar test bersih tiap start)
+        switchAimLine.isChecked = false
+        switchEspLine.isChecked = false
+        switchEspBox.isChecked = false
+        switchEspHealth.isChecked = false
+        switchEspName.isChecked = false
+        switchEspSkeleton.isChecked = false
 
         isAimLineEnabled = switchAimLine.isChecked
         switchAimLine.setOnCheckedChangeListener { _, isChecked ->
@@ -450,6 +482,41 @@ class OverlayService : Service() {
             logToggles()
             if (::espOverlayView.isInitialized) {
                 espOverlayView.setEspSkeletonEnabled(isChecked)
+            }
+        }
+    }
+
+    private fun writeAimSilentEnabled(enabled: Boolean) {
+        val v = if (enabled) "1" else "0"
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val file = File("/data/local/tmp/hihu_aimsilent.txt")
+                file.writeText(v)
+                ProcessBuilder("su", "-c", "chmod 666 /data/local/tmp/hihu_aimsilent.txt").start().waitFor()
+            } catch (e: Exception) {
+                try {
+                    ProcessBuilder("su", "-c", "echo $v > /data/local/tmp/hihu_aimsilent.txt && chmod 666 /data/local/tmp/hihu_aimsilent.txt").start().waitFor()
+                } catch (e2: Exception) {
+                    Log.e("AimSilentToggle", "Failed to write aimsilent toggle", e2)
+                }
+            }
+        }
+    }
+
+    private fun writeAimMode(mode: String) {
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val file = File("/data/local/tmp/hihu_aim_mode.txt")
+                file.writeText(mode)
+                ProcessBuilder("su", "-c", "chmod 666 /data/local/tmp/hihu_aim_mode.txt").start().waitFor()
+                Log.d("AimMode", "Wrote aim mode '$mode' to /data/local/tmp/hihu_aim_mode.txt")
+            } catch (e: Exception) {
+                try {
+                    val cmd = "echo $mode > /data/local/tmp/hihu_aim_mode.txt && chmod 666 /data/local/tmp/hihu_aim_mode.txt"
+                    ProcessBuilder("su", "-c", cmd).start().waitFor()
+                } catch (e2: Exception) {
+                    Log.e("AimMode", "Failed to write aim mode", e2)
+                }
             }
         }
     }
@@ -734,6 +801,14 @@ class OverlayService : Service() {
         // Penanda akhir tick dari engine: kirim snapshot musuh ke view lalu bersihkan list
         if (line.startsWith("FRAME_END")) {
             dispatchEnemies()
+            return
+        }
+        // Radius FOV silent aim dari engine (basis 1920x1080) buat buletan di overlay
+        if (line.startsWith("FOV|")) {
+            val radius = line.removePrefix("FOV|").trim().toFloatOrNull()
+            if (radius != null && ::espOverlayView.isInitialized) {
+                espOverlayView.setFovRadius(radius)
+            }
             return
         }
 

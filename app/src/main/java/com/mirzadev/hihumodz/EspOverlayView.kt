@@ -84,6 +84,15 @@ class EspOverlayView @JvmOverloads constructor(
         isAntiAlias = true
     }
 
+    // FOV silent aim: buletan area jangkauan di tengah layar (niru circle Zytron)
+    private val fovPaint = Paint().apply {
+        color = Color.argb(220, 255, 255, 255)
+        strokeWidth = 2.0f
+        style = Paint.Style.STROKE
+        isAntiAlias = true
+    }
+    private var fovRadiusBasis = 0f // pixel di basis 1920x1080 dari engine, 0 = buletan dimatikan
+
     private val enemyLock = Any()
     private val enemies = mutableListOf<EnemyData>()
 
@@ -94,7 +103,7 @@ class EspOverlayView @JvmOverloads constructor(
     private var espBoxEnabled = false
     private var espHealthEnabled = false
     private var espNameEnabled = false
-    private var espSkeletonEnabled = true
+    private var espSkeletonEnabled = false
 
     // Koneksi pasangan indeks tulang terverifikasi dari log scanner game (11 tulang terdeteksi)
     private val connections = arrayOf(
@@ -110,6 +119,20 @@ class EspOverlayView @JvmOverloads constructor(
 
         intArrayOf(21, 37),   // Panggul -> Paha Kiri
         intArrayOf(21, 39)    // Panggul -> Paha Kanan
+    )
+
+    // Pasangan tulang daemon Zytron (index 0..8 dari zyt_offsets engine):
+    // 0:+0x6a8 kepala, 1:+0x6b8 dada, 2:+0x6b0 pelvis, 3:+0x710, 4:+0x718,
+    // 5:+0x728, 6:+0x720, 7:+0x6e0, 8:+0x6e8 (topologi dari draw_skeleton_esp daemon)
+    private val zytronConnections = arrayOf(
+        intArrayOf(0, 1),   // Kepala -> Dada
+        intArrayOf(1, 2),   // Dada -> Pelvis
+        intArrayOf(1, 3),   // Dada -> Lengan kiri atas
+        intArrayOf(1, 4),   // Dada -> Lengan kanan atas
+        intArrayOf(3, 5),   // Lengan kiri atas -> ujung kiri
+        intArrayOf(4, 6),   // Lengan kanan atas -> ujung kanan
+        intArrayOf(2, 7),   // Pelvis -> Kaki kiri
+        intArrayOf(2, 8)    // Pelvis -> Kaki kanan
     )
 
     // --- AimLine state (musuh terdekat, 1 target) ---
@@ -204,6 +227,11 @@ class EspOverlayView @JvmOverloads constructor(
         postInvalidate()
     }
 
+    fun setFovRadius(radiusBasis: Float) {
+        fovRadiusBasis = radiusBasis
+        postInvalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
@@ -213,6 +241,14 @@ class EspOverlayView @JvmOverloads constructor(
         // Basis koordinat engine 1920x1080; diskalakan ke ukuran layar HP
         val scaleX = if (screenWidth > 0f) screenWidth / 1920.0f else 1f
         val scaleY = if (screenHeight > 0f) screenHeight / 1080.0f else 1f
+
+        // 0) FOV circle: area jangkauan silent aim di tengah layar/crosshair.
+        // Radius engine di basis 1920x1080; di layar asli bentuknya elips kalau scaleX != scaleY,
+        // jadi pakai rata-rata scale sebagai radius lingkaran (aproksimasi visual saja).
+        if (fovRadiusBasis > 0f) {
+            val fovRadiusPx = fovRadiusBasis * (scaleX + scaleY) / 2f
+            canvas.drawCircle(screenWidth / 2f, screenHeight / 2f, fovRadiusPx, fovPaint)
+        }
 
         // 1) ESP Line: semua musuh, putih 2.0, asal dari atas tengah (960, 0) basis 1920x1080
         if (espEnabled) {
@@ -239,7 +275,8 @@ class EspOverlayView @JvmOverloads constructor(
 
             for ((_, bonesMap) in bonesSnapshot) {
                 // Tarik garis antar sambungan indeks tulang jika kedua indeks ada
-                for (pair in connections) {
+                // (connections lama + zytronConnections index 0..8, tidak tabrakan)
+                for (pair in connections + zytronConnections) {
                     val idxA = pair[0]
                     val idxB = pair[1]
                     val pA = bonesMap[idxA]
@@ -267,15 +304,20 @@ class EspOverlayView @JvmOverloads constructor(
         for (enemy in snapshot) {
             val scaledHeadX = enemy.headX * scaleX
             val scaledHeadY = enemy.headY * scaleY
+            val scaledFootX = enemy.footX * scaleX
             val scaledFootY = enemy.footY * scaleY
 
             val boxHeight = scaledFootY - scaledHeadY
             if (boxHeight <= 0f) continue // frame tidak valid (intro kamera dsb.)
 
-            val boxWidth = boxHeight * 0.45f // proporsi lebar badan
-            val left = scaledHeadX - boxWidth / 2f
+            // Box ngikutin span kepala->kaki asli (kepala & kaki dari tulang engine):
+            // jongkok=lebih pendek, tiarap=span melebar horizontal, jauh=perspektif W2S.
+            val horizSpan = kotlin.math.abs(scaledFootX - scaledHeadX)
+            val boxWidth = maxOf(boxHeight * 0.45f, horizSpan)
+            val boxCenterX = (scaledHeadX + scaledFootX) / 2f
+            val left = boxCenterX - boxWidth / 2f
             val top = scaledHeadY
-            val right = scaledHeadX + boxWidth / 2f
+            val right = boxCenterX + boxWidth / 2f
             val bottom = scaledFootY
 
             // 3a) Health Bar: background abu-abu gelap dulu, lalu fill sesuai HP
@@ -306,7 +348,7 @@ class EspOverlayView @JvmOverloads constructor(
 
             // 3c) Teks jarak di bawah kotak
             val label = String.format(Locale.US, "%.1fm", enemy.dist)
-            val labelX = scaledHeadX - labelPaint.measureText(label) / 2f
+            val labelX = boxCenterX - labelPaint.measureText(label) / 2f
             val labelY = bottom + 12f
             canvas.drawText(label, labelX, labelY, labelPaint)
         }
