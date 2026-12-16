@@ -1,6 +1,0 @@
-﻿id=HihuInternalDumper
-name=HIHU Internal Offset Dumper
-version=v1.0
-versionCode=1
-author=MirzaDev
-description=Auto dumps internal Unity offsets to /data/local/tmp/ on game launch.
