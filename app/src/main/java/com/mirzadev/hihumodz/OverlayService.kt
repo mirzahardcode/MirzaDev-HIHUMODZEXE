@@ -91,6 +91,11 @@ class OverlayService : Service() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("hihu_modz_prefs", MODE_PRIVATE) }
 
+    // Serial executor khusus tulis config engine: urutan FIFO terjamin (cegah race file)
+    private val configWriteExecutor by lazy {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "config-write").also { it.isDaemon = true } }
+    }
+
     // Stream Mode: ESP disembunyikan dari screenshot/recording pakai FLAG_SECURE di window ESP
     private var streamModeEnabled = false
     private val streamModeReceiver = object : android.content.BroadcastReceiver() {
@@ -504,7 +509,7 @@ class OverlayService : Service() {
 
         val seekHeadPct = panelView.findViewById<SeekBar>(R.id.seekHeadPct)
         val tvHeadPctValue = panelView.findViewById<TextView>(R.id.tvHeadPctValue)
-        var headPct = 50
+        var headPct = (try { File("/data/local/tmp/hihu_headpct.txt").readText().trim().toIntOrNull() } catch (e: Exception) { null } ?: 50).coerceIn(0, 100)
         fun refreshHeadPctLabel() {
             tvHeadPctValue?.text = "Body ${100 - headPct}% · Head $headPct%"
         }
@@ -529,12 +534,15 @@ class OverlayService : Service() {
         }
         writeAimMode("1")
 
+        val headPctWriteTask = Runnable { writeHeadPct(headPct) }
         seekHeadPct?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 headPct = progress
                 refreshHeadPctLabel()
                 if (fromUser) {
-                    writeHeadPct(progress)
+                    // Debounce: tulis config maks ~8x/detik selama drag; final di onStop.
+                    uiHandler.removeCallbacks(headPctWriteTask)
+                    uiHandler.postDelayed(headPctWriteTask, 120)
                     // Slider aktif = mode Safe (mix) supaya persen kepakai engine.
                     if (rgAimTarget?.checkedRadioButtonId != R.id.rbTargetSafe) {
                         rgAimTarget?.check(R.id.rbTargetSafe)
@@ -542,10 +550,13 @@ class OverlayService : Service() {
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar) {
+                uiHandler.removeCallbacks(headPctWriteTask)
+                writeHeadPct(headPct)
+            }
         })
+        seekHeadPct?.progress = headPct
         refreshHeadPctLabel()
-        writeHeadPct(headPct)
 
         clearTargetDisplay("IDLE", 0xFFAAAAAA.toInt())
 
@@ -641,7 +652,7 @@ class OverlayService : Service() {
 
     private fun writeAimSilentEnabled(enabled: Boolean) {
         val v = if (enabled) "1" else "0"
-        Executors.newSingleThreadExecutor().execute {
+        configWriteExecutor.execute {
             try {
                 val file = File("/data/local/tmp/hihu_aimsilent.txt")
                 file.writeText(v)
@@ -657,7 +668,7 @@ class OverlayService : Service() {
     }
 
     private fun writeAimMode(mode: String) {
-        Executors.newSingleThreadExecutor().execute {
+        configWriteExecutor.execute {
             try {
                 val file = File("/data/local/tmp/hihu_aim_mode.txt")
                 file.writeText(mode)
@@ -675,7 +686,7 @@ class OverlayService : Service() {
     }
 
     private fun writeHeadPct(pct: Int) {
-        Executors.newSingleThreadExecutor().execute {
+        configWriteExecutor.execute {
             try {
                 val file = File("/data/local/tmp/hihu_headpct.txt")
                 file.writeText(pct.toString())
