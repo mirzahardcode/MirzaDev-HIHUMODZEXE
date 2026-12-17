@@ -427,7 +427,8 @@ static std::atomic<long long> g_aim_tick_ns{0}; // monotonic_ns publish sukses t
 // aim_silent_thread (libsocket_decrypted.so @0x15a670): busy-loop sched_yield, BUKAN nebeng loop 30 FPS.
 // Aktif hanya kalau silent enabled + target aktif; target mati (byte +0x7c) -> sleep 1ms; nggak aktif -> 50ms.
 // Roll head/body tiap ganti target / >201ms: rand()%100 < headPct (mode 0/2 = paksa kepala/badan).
-// gunPos dari aimObj+0x4c, kalau nol fallback +0x40. delta raw (bonePos - gunPos) -> +0x40 dan +0xd0.
+// gunPos dari aimObj+0x4c, kalau nol fallback +0x40. delta raw (bonePos - gunPos) -> +0x40 SAJA
+// (+0xd0 tidak punya field di JNHPMNJDKEN OB56 maupun CGKJLKPMGDJ OB55; objek berakhir ~0xA0).
 [[noreturn]] static void aim_silent_thread_fn() {
     bool seeded = false;
     bool enabled = false;
@@ -522,8 +523,9 @@ static std::atomic<long long> g_aim_tick_ns{0}; // monotonic_ns publish sukses t
             sched_yield();
             continue;
         }
+        // HANYA +0x40 (Vector3 DMHAABEHJFF yang sah). Tulisan +0xd0 lama = inter-object
+        // corruption (di luar alokasi) -> crash cluster a1f9ee8 _13.._18 (STEP-CRASH-3).
         write_bytes(pid, aim_obj + 0x40, &delta, sizeof(Vector3));
-        write_bytes(pid, aim_obj + 0xd0, &delta, sizeof(Vector3));
         sched_yield();
     }
 }
