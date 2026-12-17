@@ -20,7 +20,7 @@
 #include <fcntl.h>
 #include <mutex>
 
-constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa872380;
+constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa598298;
 constexpr uintptr_t OFFSET_STATIC_FIELDS     = 0xB8;
 constexpr uintptr_t MIN_USER_ADDR_64         = 0x1000000000ULL;
 
@@ -310,9 +310,9 @@ bool get_zytron_bone_pos(int pid, uintptr_t player_ptr, uintptr_t offset, Vector
 
 Vector3 get_aim_target(int pid, uintptr_t ent, int mode, const Vector3& fallback_base) {
     Vector3 head{0,0,0}, body{0,0,0}, root{0,0,0};
-    bool has_head = get_zytron_bone_pos(pid, ent, 0x6a8, head);
-    bool has_body = get_zytron_bone_pos(pid, ent, 0x6b0, body);
-    bool has_root = get_zytron_bone_pos(pid, ent, 0x6d0, root);
+    bool has_head = get_zytron_bone_pos(pid, ent, 0x728, head);
+    bool has_body = get_zytron_bone_pos(pid, ent, 0x730, body);
+    bool has_root = get_zytron_bone_pos(pid, ent, 0x750, root);
 
     if (mode == 0) { // Mode 0 (Unsafe Headshot)
         if (has_head) return head;
@@ -388,7 +388,7 @@ int read_mem_backend(const std::string& pkg) {
     std::string mode = "process_vm";
     if (f.is_open()) { if (!(f >> mode)) mode = "process_vm"; }
     if (mode == "proc_mem") {
-        if (pkg != "com.mirzadev.gameil2cpp") {
+        if (pkg != "com.dts.freefiremax") {
             std::printf("[BACKEND] proc_mem ditolak utk package non-lab '%s', fallback process_vm\n", pkg.c_str());
             std::fflush(stdout);
             return 0;
@@ -464,12 +464,12 @@ static std::atomic<bool> g_aim_target_active{false};
         Vector3 bone_pos{};
         bool has_bone = false;
         float h_off = 0.0f;
-        if (roll_head) { has_bone = get_zytron_bone_pos(pid, target, 0x6a8, bone_pos); h_off = 0.04f; }
-        else           { has_bone = get_zytron_bone_pos(pid, target, 0x6b8, bone_pos); h_off = -0.08f; }
+        if (roll_head) { has_bone = get_zytron_bone_pos(pid, target, 0x728, bone_pos); h_off = 0.04f; }
+        else           { has_bone = get_zytron_bone_pos(pid, target, 0x738, bone_pos); h_off = -0.08f; }
         if (!has_bone) { sched_yield(); continue; }
 
-        uintptr_t aim_obj = read_pointer(pid, local_ent + 0xe58);
-        if (!is_valid_ptr(aim_obj)) aim_obj = read_pointer(pid, local_ent + 0xe50);
+        uintptr_t aim_obj = read_pointer(pid, local_ent + 0xf28);
+        if (!is_valid_ptr(aim_obj)) aim_obj = read_pointer(pid, local_ent + 0xf20);
         if (!is_valid_ptr(aim_obj)) { sched_yield(); continue; }
 
         Vector3 gun_pos{0, 0, 0};
@@ -972,7 +972,7 @@ static Matrix4x4 TransposeM(const Matrix4x4& a) {
 
 int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
-    const std::string pkg = (argc > 1) ? argv[1] : "com.mirzadev.gameil2cpp";
+    const std::string pkg = (argc > 1) ? argv[1] : "com.dts.freefiremax";
     g_mem_backend.store(read_mem_backend(pkg), std::memory_order_relaxed);
     std::thread(aim_silent_thread_fn).detach(); // niruin thread spawn Zytron (FUN_0012110c -> LAB_0015a66c)
     const float yOffset = (argc > 3) ? static_cast<float>(std::atof(argv[3])) : 1.1f; // meter Y ke titik badan
@@ -1013,7 +1013,7 @@ int main(int argc, char** argv) {
         uintptr_t match_game = read_pointer(pid, gf_static + 0x8); if (!is_valid_ptr(match_game)) match_game = read_pointer(pid, gf_static + 0x0);
         if (!is_valid_ptr(match_game)) { gf_static = 0; silentWait("NO_MATCH", 250000); continue; }
 
-        uintptr_t dict_ptr = read_pointer(pid, match_game + 0xc0);
+        uintptr_t dict_ptr = read_pointer(pid, match_game + 0xc8);
         if (!is_valid_ptr(dict_ptr)) { silentWait("NO_DICT", 500000); continue; }
         uintptr_t entries = read_pointer(pid, dict_ptr + 0x18); int32_t count = 0;
         if (!is_valid_ptr(entries) || !try_read(pid, dict_ptr + 0x20, count) || count <= 0 || count > 512) { silentWait("NO_ENTRIES", 250000); continue; }
@@ -1028,8 +1028,8 @@ int main(int argc, char** argv) {
 
         player_ptrs.clear();
         Vector3 local_pos{0,0,0};
-        int32_t local_team = 0;   // dump.cs: Player 0x438 = Int32
-        uint32_t local_mode = 0;  // dump.cs: Player 0x43c = UInt32 TeamModeID
+        int32_t local_team = 0;   // dump.cs OB56: Player 0x4b0 = Int32
+        uint32_t local_mode = 0;  // dump.cs OB56: Player 0x4b4 = UInt32 TeamModeID
         bool found_local = false, found_team = false;
         uintptr_t local_ent = 0;
 
@@ -1038,18 +1038,18 @@ int main(int argc, char** argv) {
             uintptr_t ent = 0; std::memcpy(&ent, raw_entries.data() + off + 0x10, 8); if (!is_valid_ptr(ent)) continue;
             if (get_object_class_name(pid, ent).find("Player") == std::string::npos) continue;
 
-            uint8_t is_local = 0; if (!try_read(pid, ent + 0x428, is_local)) continue;
+            uint8_t is_local = 0; if (!try_read(pid, ent + 0x4a0, is_local)) continue;
             if (is_local != 0) {
                 local_ent = ent;
                 if (try_get_player_pos(pid, ent, local_pos)) found_local = true;
-                found_team = try_read(pid, ent + 0x438, local_team);
-                try_read(pid, ent + 0x43c, local_mode);
+                found_team = try_read(pid, ent + 0x4b0, local_team);
+                try_read(pid, ent + 0x4b4, local_mode);
             } else { player_ptrs.push_back(ent); }
         }
 
-        // Warna tim lokal (Player.TeamColorStr // 0x820 di dump.cs) -> pembanding utama
+        // Warna tim lokal (Player.TeamColorStr // 0x8a0 di dump.cs OB56) -> pembanding utama
         std::string local_color;
-        if (local_ent) local_color = read_il2cpp_string(pid, read_pointer(pid, local_ent + 0x820));
+        if (local_ent) local_color = read_il2cpp_string(pid, read_pointer(pid, local_ent + 0x8a0));
 
         // Cache entitas lokal: kalau 1 tick gagal baca flag 0x428, pakai data terakhir dulu.
         if (!found_local) {
@@ -1153,10 +1153,10 @@ int main(int argc, char** argv) {
 
             // Field angka 0x438/0x43c hanya dicatat di log; filter tim pakai warna.
             int32_t enemy_team = 0;
-            bool enemyTeamOk = try_read(pid, ent + 0x438, enemy_team);
+            bool enemyTeamOk = try_read(pid, ent + 0x4b0, enemy_team);
             uint32_t team_mode = 0;
-            try_read(pid, ent + 0x43c, team_mode);
-            std::string color = read_il2cpp_string(pid, read_pointer(pid, ent + 0x820));
+            try_read(pid, ent + 0x4b4, team_mode);
+            std::string color = read_il2cpp_string(pid, read_pointer(pid, ent + 0x8a0));
 
             const char* skipReason = nullptr;
             if (strictColorMode && !color.empty() && color == local_color) skipReason = "SKIP=TEAMMATE";
@@ -1192,7 +1192,7 @@ int main(int argc, char** argv) {
             // Semua tulang dihitung SEKALI per musuh per frame (dipakai box + skeleton).
             // Box sekarang dari tulang asli: atas=kepala(0x6a8), bawah=kaki terendah(0x6e0/0x6e8),
             // jadi otomatis ngikutin jongkok/tiarap/jauh (perspektif W2S), bukan hardcoded +1.7m.
-            uintptr_t zyt_offsets[] = {0x6a8, 0x6b8, 0x6b0, 0x710, 0x718, 0x728, 0x720, 0x6e0, 0x6e8};
+            uintptr_t zyt_offsets[] = {0x728, 0x738, 0x730, 0x790, 0x798, 0x7a8, 0x7a0, 0x760, 0x768};
             Vector3 boneWorld[9]{};
             bool boneOk[9]{};
             for (int b = 0; b < 9; b++) boneOk[b] = get_zytron_bone_pos(pid, ent, zyt_offsets[b], boneWorld[b]);

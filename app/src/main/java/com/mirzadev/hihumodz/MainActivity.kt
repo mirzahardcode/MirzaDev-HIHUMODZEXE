@@ -217,7 +217,7 @@ class MainActivity : AppCompatActivity() {
 
         val serviceIntent = Intent(this, OverlayService::class.java)
         // Branch lab: target game sendiri (anti-cheat testing), bukan Free Fire
-        serviceIntent.putExtra("TARGET_PACKAGE", "com.mirzadev.gameil2cpp")
+        serviceIntent.putExtra("TARGET_PACKAGE", "com.dts.freefiremax")
         ContextCompat.startForegroundService(this, serviceIntent)
 
         // Immediate UI synchronization
@@ -241,11 +241,11 @@ class MainActivity : AppCompatActivity() {
             rootExecutor.execute {
                 try {
                     // Try monkey command via root su (bypasses Android 11+ package queries and SELinux app restrictions)
-                    val process = ProcessBuilder("su", "-c", "monkey -p com.mirzadev.gameil2cpp 1").start()
+                    val process = ProcessBuilder("su", "-c", "monkey -p com.dts.freefiremax 1").start()
                     val exitCode = process.waitFor()
                     if (exitCode != 0) {
                         // Fallback to am start
-                        ProcessBuilder("su", "-c", "am start com.mirzadev.gameil2cpp").start()
+                        ProcessBuilder("su", "-c", "am start com.dts.freefiremax").start()
                     }
                 } catch (e: Exception) {
                     e.printStackTrace()

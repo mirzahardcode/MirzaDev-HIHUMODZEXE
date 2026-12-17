@@ -27,8 +27,9 @@
 static bool POLL_MODE = false;  // argv[2] == "poll" -> sampling terus 15 detik, bukan snapshot sekali
 static bool FIREPROBE_MODE = false;  // argv[2] == "fireprobe" -> sampling kandidat bool is_firing di Player
 static bool BONEPROBE_MODE = false;  // argv[2] == "boneprobe" -> print langkah hierarchy walk tulang
+static bool FACADEPROBE_MODE = false;  // argv[2] == "facadeprobe" -> scan kandidat slot TypeInfo OB56, print nama klass tiap slot
 
-constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa872380;
+constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa598298;
 constexpr uintptr_t OFFSET_STATIC_FIELDS     = 0xB8;
 constexpr uintptr_t MIN_USER_ADDR_64         = 0x1000000000ULL;
 
@@ -221,8 +222,8 @@ void test_weapon_chain(int pid, uintptr_t local_ent, const std::string& local_na
     std::cout << "========================================\n";
 
     // --- Step 1+2 (FIXED): 0xe58 dan 0xe50 adalah alternatif dari local yang sama ---
-    uintptr_t via_e58 = read_pointer(pid, local_ent + 0xe58);
-    uintptr_t via_e50 = read_pointer(pid, local_ent + 0xe50);
+    uintptr_t via_e58 = read_pointer(pid, local_ent + 0xf28);
+    uintptr_t via_e50 = read_pointer(pid, local_ent + 0xf20);
     std::cout << "[1] local+0xe58        = 0x" << std::hex << via_e58
               << (is_valid_ptr(via_e58) ? " (valid)" : " (invalid)")
               << "  class=\"" << (is_valid_ptr(via_e58) ? get_object_class_name(pid, via_e58) : std::string()) << "\""
@@ -360,6 +361,51 @@ void scan_local_for_weapons(int pid, uintptr_t local_ent) {
 }
 
 // ---------------------------------------------------------------------------
+// FACADEPROBE (OB56): kandidat slot TypeInfo dari pattern-scan binary OB56
+// (ANALYSIS.md UPDATE 10). Buat tiap slot: p1=*(base+slot), lalu coba dua
+// interpretasi klass: B = *p1 (double-deref, pola OB55 terbukti), A = p1 langsung.
+// Nama klass dibaca dari klass+0x10. Yang namanya "GameFacade" = pemenang.
+// ---------------------------------------------------------------------------
+static std::string klass_name_at(int pid, uintptr_t klass) {
+    if (!is_valid_ptr(klass)) return "";
+    uintptr_t name_ptr = read_pointer(pid, klass + 0x10);
+    if (!is_valid_ptr(name_ptr)) return "";
+    char buf[128]{};
+    if (!read_bytes(pid, name_ptr, buf, 127)) return "";
+    return std::string(buf);
+}
+
+static void run_facadeprobe(int pid, uintptr_t base) {
+    static const uintptr_t kCandidates[] = {
+        0xa598298, 0xa5991d0, 0xa59da70, 0xa5e4338, 0xa6c80a0,
+        0xa59d0c8, 0xa5bb070, 0xa5988e8, 0xa5c8550, 0xa634728,
+        0xa59daa0, 0xa599f90, 0xa691208,
+        0xa872380, // kontrol OB55
+    };
+    for (uintptr_t rva : kCandidates) {
+        uintptr_t slot = base + rva;
+        uintptr_t p1 = read_pointer(pid, slot);
+        std::cout << "slot RVA 0x" << std::hex << rva << " addr=0x" << slot
+                  << " p1=0x" << p1 << std::dec;
+        if (!is_valid_ptr(p1)) { std::cout << " (p1 invalid)\n"; continue; }
+        uintptr_t k1 = read_pointer(pid, p1);
+        std::string nameB = klass_name_at(pid, k1);
+        std::string nameA = klass_name_at(pid, p1);
+        std::cout << " | B: klass=0x" << std::hex << k1 << std::dec << " name=\"" << nameB << "\"";
+        if (is_valid_ptr(k1)) {
+            uintptr_t st = read_pointer(pid, k1 + OFFSET_STATIC_FIELDS);
+            std::cout << " static=0x" << std::hex << st << std::dec;
+            if (is_valid_ptr(st)) {
+                std::cout << " f0=0x" << std::hex << read_pointer(pid, st) << " f8=0x" << read_pointer(pid, st + 0x8) << std::dec;
+            }
+        }
+        std::cout << " | A: name=\"" << nameA << "\"";
+        if (nameB == "GameFacade" || nameA == "GameFacade") std::cout << "  <<< MATCH GameFacade";
+        std::cout << "\n";
+    }
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 int main(int argc, char** argv) {
@@ -367,6 +413,7 @@ int main(int argc, char** argv) {
     POLL_MODE = (argc > 2 && std::string(argv[2]) == "poll");
     FIREPROBE_MODE = (argc > 2 && std::string(argv[2]) == "fireprobe");
     BONEPROBE_MODE = (argc > 2 && std::string(argv[2]) == "boneprobe");
+    FACADEPROBE_MODE = (argc > 2 && std::string(argv[2]) == "facadeprobe");
 
     int pid = get_pid_by_package(pkg);
     if (pid <= 0) {
@@ -382,6 +429,11 @@ int main(int argc, char** argv) {
     }
     std::cout << "[+] Base libil2cpp.so: 0x" << std::hex << base << std::dec << "\n";
 
+    if (FACADEPROBE_MODE) {
+        run_facadeprobe(pid, base);
+        return 0;
+    }
+
     uintptr_t gf_static = resolve_game_facade_static(pid, base);
     if (!gf_static) {
         std::cout << "[-] GameFacade static gagal.\n";
@@ -396,7 +448,7 @@ int main(int argc, char** argv) {
     }
     std::cout << "[+] MatchGame: 0x" << std::hex << match_game << std::dec << "\n";
 
-    uintptr_t dict_ptr = read_pointer(pid, match_game + 0xc0);
+    uintptr_t dict_ptr = read_pointer(pid, match_game + 0xc8);
     if (!is_valid_ptr(dict_ptr)) {
         std::cout << "[-] Dict null.\n";
         return 1;
@@ -418,10 +470,10 @@ int main(int argc, char** argv) {
         if (get_object_class_name(pid, ent).find("Player") == std::string::npos) continue;
 
         uint8_t is_local = 0;
-        if (!try_read(pid, ent + 0x428, is_local)) continue;
+        if (!try_read(pid, ent + 0x4a0, is_local)) continue;
         if (is_local != 0) {
             local_ent = ent;
-            local_name = read_il2cpp_string(pid, read_pointer(pid, ent + 0x4a0));
+            local_name = read_il2cpp_string(pid, read_pointer(pid, ent + 0x518));
             break;
         }
     }
@@ -439,7 +491,7 @@ int main(int argc, char** argv) {
             if (!is_valid_ptr(ent) || ent == local_ent) continue;
             if (get_object_class_name(pid, ent).find("Player") == std::string::npos) continue;
             uint8_t is_local = 0;
-            if (!try_read(pid, ent + 0x428, is_local) || is_local != 0) continue;
+            if (!try_read(pid, ent + 0x4a0, is_local) || is_local != 0) continue;
             enemy_ent = ent;
             break;
         }
@@ -456,7 +508,7 @@ int main(int argc, char** argv) {
                 std::cout << "  [ref] rootPos via +0x58 chain = (" << root.x << ", " << root.y << ", " << root.z << ")\n";
         }
 
-        const uintptr_t zyt_offsets[] = {0x6a8, 0x6b8, 0x6b0, 0x710, 0x718, 0x728, 0x720, 0x6e0, 0x6e8};
+        const uintptr_t zyt_offsets[] = {0x728, 0x738, 0x730, 0x790, 0x798, 0x7a8, 0x7a0, 0x760, 0x768};
         for (uintptr_t off : zyt_offsets) {
             std::cout << "\n  -- bone offset 0x" << std::hex << off << std::dec << " --\n";
             uintptr_t bone_ptr = read_pointer(pid, enemy_ent + off);
@@ -500,7 +552,7 @@ int main(int argc, char** argv) {
             for (; depth < 49 && cur >= 0; depth++) {
                 float trs[12] = {0};
                 if (!read_bytes(pid, transforms + (uintptr_t)(uint32_t)cur * 0x30, trs, sizeof(trs))) { ok = false; break; }
-                if (off == 0x6a8) {
+                if (off == 0x728) {
                     std::cout << "     [depth " << depth << " idx=" << cur << "] trans=(" << trs[0] << "," << trs[1] << "," << trs[2]
                               << ") scale[8..10]=(" << trs[8] << "," << trs[9] << "," << trs[10] << ") f11=" << trs[11] << "\n";
                 }
@@ -539,7 +591,7 @@ int main(int argc, char** argv) {
         // IsFiring() di Player mendelegasikan ke objek senjata (HBIBDMMOOOK via manajer +0xa0/+0xa8).
         // Jadi sekarang: diff-scan memori objek senjata — byte bool mana yang toggle pas nembak.
         constexpr size_t SCAN_SIZE = 0x900;
-        uintptr_t mgr = read_pointer(pid, local_ent + 0x748);
+        uintptr_t mgr = read_pointer(pid, local_ent + 0x7c8);
         std::cout << "\n[FIREPROBE v2] mgr (local+0x748, GMOCOOEIFMK) = 0x" << std::hex << mgr << std::dec
                   << " class=\"" << get_object_class_name(pid, mgr) << "\"\n";
         uintptr_t candA = read_pointer(pid, mgr + 0xa0);  // CDMMCIIFHGM (senjata di tangan)
