@@ -28,6 +28,7 @@ static bool POLL_MODE = false;  // argv[2] == "poll" -> sampling terus 15 detik,
 static bool FIREPROBE_MODE = false;  // argv[2] == "fireprobe" -> sampling kandidat bool is_firing di Player
 static bool BONEPROBE_MODE = false;  // argv[2] == "boneprobe" -> print langkah hierarchy walk tulang
 static bool FACADEPROBE_MODE = false;  // argv[2] == "facadeprobe" -> scan kandidat slot TypeInfo OB56, print nama klass tiap slot
+static bool STATEPROBE_MODE = false;   // argv[2] == "stateprobe" -> sampling state Player (hp/IsDead/zeppelin/bitmask visible), print perubahan
 
 constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa598298;
 constexpr uintptr_t OFFSET_STATIC_FIELDS     = 0xB8;
@@ -414,6 +415,7 @@ int main(int argc, char** argv) {
     FIREPROBE_MODE = (argc > 2 && std::string(argv[2]) == "fireprobe");
     BONEPROBE_MODE = (argc > 2 && std::string(argv[2]) == "boneprobe");
     FACADEPROBE_MODE = (argc > 2 && std::string(argv[2]) == "facadeprobe");
+    STATEPROBE_MODE = (argc > 2 && std::string(argv[2]) == "stateprobe");
 
     int pid = get_pid_by_package(pkg);
     if (pid <= 0) {
@@ -583,6 +585,96 @@ int main(int argc, char** argv) {
                       << " worldPos_WITHscale=(" << pos.x << ", " << pos.y << ", " << pos.z << ")"
                       << " worldPos_NOscale=(" << posNoScale.x << ", " << posNoScale.y << ", " << posNoScale.z << ")\n";
         }
+        return 0;
+    }
+
+    if (STATEPROBE_MODE) {
+        // Probe state Player buat filter invisible/plane: kandidat dari dump OB56 —
+        // hp (chain pool ent+0x70), IsDead @0x7C, isInZeppelin @0x364, dan m_Value
+        // BitArrayBoolean di {0xB70, 0xB80, 0x11F0} (ptr -> obj+0x10 uint32, mode obj+0x18).
+        // Print HANYA perubahan antar sample. Skenario: toggle skill invisible char sendiri,
+        // bunuh bot (hp/downed/dead), fase pesawat/parachute di match BR.
+        struct ProbeState {
+            uintptr_t ent = 0;
+            std::string name;
+            bool is_local = false;
+            uint16_t hp = 0; bool hp_ok = false;
+            uint8_t dead = 0, zep = 0;
+            uint32_t bits[3] = {0, 0, 0};
+            bool bits_ok[3] = {false, false, false};
+            int32_t mode[3] = {0, 0, 0};
+        };
+        const uintptr_t cand[3] = {0xB70, 0xB80, 0x11F0};
+        auto read_state = [&](ProbeState& s) {
+            s.hp = 0; s.hp_ok = false;
+            uintptr_t pool = read_pointer(pid, s.ent + 0x70);
+            if (is_valid_ptr(pool)) {
+                uintptr_t data = read_pointer(pid, pool + 0x10);
+                if (is_valid_ptr(data)) {
+                    uintptr_t rep0 = read_pointer(pid, data + 0x20);
+                    if (is_valid_ptr(rep0)) s.hp_ok = try_read(pid, rep0 + 0x18, s.hp);
+                }
+            }
+            try_read(pid, s.ent + 0x7c, s.dead);
+            try_read(pid, s.ent + 0x364, s.zep);
+            for (int k = 0; k < 3; k++) {
+                s.bits_ok[k] = false; s.bits[k] = 0; s.mode[k] = 0;
+                uintptr_t obj = read_pointer(pid, s.ent + cand[k]);
+                if (!is_valid_ptr(obj)) continue;
+                s.bits_ok[k] = try_read(pid, obj + 0x10, s.bits[k]);
+                try_read(pid, obj + 0x18, s.mode[k]);
+            }
+        };
+        std::vector<ProbeState> states;
+        std::printf("[STATEPROBE] sampling 120x @500ms. Toggle invis skill / bunuh bot / fase pesawat sekarang.\n");
+        for (int sample = 0; sample < 120; sample++) {
+            for (int i = 0; i < count; i++) {
+                uintptr_t ent = read_pointer(pid, entries + 0x20 + (i * 24) + 0x10);
+                if (!is_valid_ptr(ent)) continue;
+                if (get_object_class_name(pid, ent).find("Player") == std::string::npos) continue;
+                ProbeState* st = nullptr;
+                for (auto& s : states) if (s.ent == ent) { st = &s; break; }
+                bool fresh = false;
+                if (!st) {
+                    states.push_back(ProbeState{});
+                    st = &states.back();
+                    st->ent = ent;
+                    uint8_t isl = 0;
+                    try_read(pid, ent + 0x4a0, isl);
+                    st->is_local = isl != 0;
+                    st->name = read_il2cpp_string(pid, read_pointer(pid, ent + 0x518));
+                    if (st->name.empty()) st->name = "?";
+                    fresh = true;
+                }
+                ProbeState cur = *st;
+                read_state(cur);
+                if (fresh || sample == 0) {
+                    std::printf("  [s%d] %s%s ent=0x%lx hp=%s%u dead=%u zep=%u bits=%08x/%08x/%08x mode=%d/%d/%d\n",
+                                sample, st->is_local ? "[LOCAL] " : "", cur.name.c_str(), (unsigned long)ent,
+                                cur.hp_ok ? "" : "(fail)", cur.hp, cur.dead, cur.zep,
+                                cur.bits[0], cur.bits[1], cur.bits[2], cur.mode[0], cur.mode[1], cur.mode[2]);
+                    *st = cur;
+                    continue;
+                }
+                if (cur.hp_ok != st->hp_ok || cur.hp != st->hp)
+                    std::printf("  [s%d] %s hp %s%u -> %s%u\n", sample, cur.name.c_str(),
+                                st->hp_ok ? "" : "(fail)", st->hp, cur.hp_ok ? "" : "(fail)", cur.hp);
+                if (cur.dead != st->dead)
+                    std::printf("  [s%d] %s IsDead %u -> %u\n", sample, cur.name.c_str(), st->dead, cur.dead);
+                if (cur.zep != st->zep)
+                    std::printf("  [s%d] %s isInZeppelin %u -> %u\n", sample, cur.name.c_str(), st->zep, cur.zep);
+                for (int k = 0; k < 3; k++) {
+                    if (cur.bits_ok[k] != st->bits_ok[k] || cur.bits[k] != st->bits[k] || cur.mode[k] != st->mode[k])
+                        std::printf("  [s%d] %s bits0x%lx %08x -> %08x (ok %d->%d mode %d->%d)\n",
+                                    sample, cur.name.c_str(), (unsigned long)cand[k],
+                                    st->bits[k], cur.bits[k], st->bits_ok[k], cur.bits_ok[k], st->mode[k], cur.mode[k]);
+                }
+                *st = cur;
+            }
+            std::fflush(stdout);
+            usleep(500000);
+        }
+        std::printf("[STATEPROBE] selesai.\n");
         return 0;
     }
 

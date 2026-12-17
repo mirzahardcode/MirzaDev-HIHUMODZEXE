@@ -1157,6 +1157,14 @@ int main(int argc, char** argv) {
         for (uintptr_t ent : player_ptrs) {
             uint8_t dead = 0; if (!try_read(pid, ent + 0x7c, dead) || dead != 0) continue;
 
+            // Filter state (dump OB56): hp==0 = downed/corpse (IsDead @0x7C belum flip)
+            // dan isInZeppelin = masih di pesawat/zeppelin, bukan target ESP valid.
+            uint16_t hp = 0;
+            bool hp_ok = try_get_player_hp(pid, ent, hp);
+            if (hp_ok && hp == 0) continue;
+            uint8_t in_zep = 0;
+            if (try_read(pid, ent + 0x364, in_zep) && in_zep != 0) continue;
+
             Vector3 e_base{}; if (!try_get_player_pos(pid, ent, e_base)) continue;
             float dist = local_pos.DistanceTo(e_base);
             if (!std::isfinite(dist)) continue;
@@ -1224,7 +1232,7 @@ int main(int argc, char** argv) {
             bool head_ok = found_matrix && WorldToScreen(head_pos, viewMatrix, projMatrix, 1920.0f, 1080.0f, sp_head);
             bool foot_ok = found_matrix && WorldToScreen(foot_pos, viewMatrix, projMatrix, 1920.0f, 1080.0f, sp_foot);
 
-            uint16_t hp = 0; try_get_player_hp(pid, ent, hp);
+            // hp dibaca sekali di awal loop entity (filter downed/corpse di atas).
             std::string nm = read_il2cpp_string(pid, read_pointer(pid, ent + 0x4a0));
             if (nm.empty()) nm = get_object_class_name(pid, ent);
             nm = sanitize(nm); if (nm.empty()) nm = "UNKNOWN";
