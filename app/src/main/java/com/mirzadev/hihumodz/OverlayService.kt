@@ -25,6 +25,7 @@ import android.widget.Button
 import android.widget.ImageButton
 import android.widget.RadioGroup
 import android.widget.TextView
+import android.widget.SeekBar
 import android.widget.Toast
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.NotificationCompat
@@ -501,6 +502,13 @@ class OverlayService : Service() {
         }
         writeAimSilentEnabled(switchAimSilent.isChecked)
 
+        val seekHeadPct = panelView.findViewById<SeekBar>(R.id.seekHeadPct)
+        val tvHeadPctValue = panelView.findViewById<TextView>(R.id.tvHeadPctValue)
+        var headPct = 50
+        fun refreshHeadPctLabel() {
+            tvHeadPctValue?.text = "Body ${100 - headPct}% · Head $headPct%"
+        }
+
         val rgAimTarget = panelView.findViewById<RadioGroup>(R.id.rgAimTarget)
         rgAimTarget?.setOnCheckedChangeListener { _, checkedId ->
             val mode = when (checkedId) {
@@ -510,8 +518,34 @@ class OverlayService : Service() {
                 else -> "1"
             }
             writeAimMode(mode)
+            // Sinkron slider: Head=100, Body=0, Safe=persen terakhir.
+            val pctForMode = when (checkedId) {
+                R.id.rbTargetHead -> 100
+                R.id.rbTargetBody -> 0
+                else -> headPct
+            }
+            seekHeadPct?.progress = pctForMode
+            if (checkedId == R.id.rbTargetSafe) writeHeadPct(pctForMode)
         }
         writeAimMode("1")
+
+        seekHeadPct?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                headPct = progress
+                refreshHeadPctLabel()
+                if (fromUser) {
+                    writeHeadPct(progress)
+                    // Slider aktif = mode Safe (mix) supaya persen kepakai engine.
+                    if (rgAimTarget?.checkedRadioButtonId != R.id.rbTargetSafe) {
+                        rgAimTarget?.check(R.id.rbTargetSafe)
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar) {}
+        })
+        refreshHeadPctLabel()
+        writeHeadPct(headPct)
 
         clearTargetDisplay("IDLE", 0xFFAAAAAA.toInt())
 
@@ -635,6 +669,24 @@ class OverlayService : Service() {
                     ProcessBuilder("su", "-c", cmd).start().waitFor()
                 } catch (e2: Exception) {
                     Log.e("AimMode", "Failed to write aim mode", e2)
+                }
+            }
+        }
+    }
+
+    private fun writeHeadPct(pct: Int) {
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val file = File("/data/local/tmp/hihu_headpct.txt")
+                file.writeText(pct.toString())
+                ProcessBuilder("su", "-c", "chmod 666 /data/local/tmp/hihu_headpct.txt").start().waitFor()
+                Log.d("AimMode", "Wrote head pct '$pct' to /data/local/tmp/hihu_headpct.txt")
+            } catch (e: Exception) {
+                try {
+                    val cmd = "echo $pct > /data/local/tmp/hihu_headpct.txt && chmod 666 /data/local/tmp/hihu_headpct.txt"
+                    ProcessBuilder("su", "-c", cmd).start().waitFor()
+                } catch (e2: Exception) {
+                    Log.e("AimMode", "Failed to write head pct", e2)
                 }
             }
         }
