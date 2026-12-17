@@ -437,6 +437,10 @@ static std::atomic<long long> g_aim_tick_ns{0}; // monotonic_ns publish sukses t
     uintptr_t last_target = 0;
     long long last_roll_ns = 0;
     bool roll_head = true;
+    // STEP-CRASH-2: cache validasi klass aim_obj (pointer + hasil + waktu cek terakhir)
+    uintptr_t aim_chk_ptr = 0;
+    bool aim_chk_ok = false;
+    long long aim_chk_ns = 0;
 
     while (true) {
         long long now_ns = monotonic_ns();
@@ -464,6 +468,13 @@ static std::atomic<long long> g_aim_tick_ns{0}; // monotonic_ns publish sukses t
             continue;
         }
 
+        // STEP-CRASH-2: lokal mati/respawn -> aim_obj tidak valid, jangan menulis apa pun.
+        uint8_t local_dead = 0;
+        if (try_read(pid, local_ent + 0x7c, local_dead) && local_dead != 0) {
+            usleep(1000);
+            continue;
+        }
+
         if (target != last_target || now_ns - last_roll_ns > 200999999LL) {
             if (!seeded) { srand((unsigned)time(nullptr)); seeded = true; }
             last_target = target;
@@ -483,6 +494,16 @@ static std::atomic<long long> g_aim_tick_ns{0}; // monotonic_ns publish sukses t
         uintptr_t aim_obj = read_pointer(pid, local_ent + 0xf28);
         if (!is_valid_ptr(aim_obj)) aim_obj = read_pointer(pid, local_ent + 0xf20);
         if (!is_valid_ptr(aim_obj)) { sched_yield(); continue; }
+
+        // STEP-CRASH-2: aim_obj wajib klass JNHPMNJDKEN (slot basi/ke-reuse ditolak).
+        // Dicek ulang tiap ganti pointer atau tiap 100ms — cukup murah, menutup jendela
+        // tulis ke objek hasil reuse heap selama transisi scene/respawn.
+        if (aim_obj != aim_chk_ptr || now_ns - aim_chk_ns > 100000000LL) {
+            aim_chk_ptr = aim_obj;
+            aim_chk_ns = now_ns;
+            aim_chk_ok = (get_object_class_name(pid, aim_obj) == "JNHPMNJDKEN");
+        }
+        if (!aim_chk_ok) { sched_yield(); continue; }
 
         Vector3 gun_pos{0, 0, 0};
         if (!try_read(pid, aim_obj + 0x4c, gun_pos)) { sched_yield(); continue; }
@@ -1058,6 +1079,7 @@ int main(int argc, char** argv) {
         int32_t local_team = 0;   // dump.cs OB56: Player 0x4b0 = Int32
         uint32_t local_mode = 0;  // dump.cs OB56: Player 0x4b4 = UInt32 TeamModeID
         bool found_local = false, found_team = false;
+        bool local_from_cache = false; // STEP-CRASH-2: publish aim gate hanya dari scan fresh
         uintptr_t local_ent = 0;
 
         for (int32_t i = 0; i < count; i++) {
@@ -1085,6 +1107,7 @@ int main(int argc, char** argv) {
                 local_pos = last_local_pos;
                 if (local_color.empty()) local_color = last_local_color;
                 found_local = true;
+                local_from_cache = true;
             } else {
                 clearAimGate(); silentWait("NO_LOCAL", 150000); continue;
             }
@@ -1357,7 +1380,8 @@ int main(int argc, char** argv) {
         g_aim_local.store(local_ent, std::memory_order_relaxed);
         g_aim_target.store(fov_found ? fov_target.base_ent : 0, std::memory_order_relaxed);
         g_aim_tick_ns.store(monotonic_ns(), std::memory_order_relaxed);
-        g_aim_target_active.store(fov_found, std::memory_order_relaxed);
+        // STEP-CRASH-2: dari cache, gate aim tetap MATI (ESP boleh lanjut pakai cache).
+        g_aim_target_active.store(fov_found && !local_from_cache, std::memory_order_relaxed);
 
         // Radius FOV buat buletan di overlay Kotlin (basis 1920x1080, Kotlin yg scale ke layar HP)
         std::printf("FOV|%.1f\n", fov_radius);
