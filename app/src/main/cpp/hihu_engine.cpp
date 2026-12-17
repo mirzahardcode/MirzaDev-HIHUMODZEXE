@@ -1181,6 +1181,22 @@ int main(int argc, char** argv) {
             uint8_t in_zep = 0;
             if (try_read(pid, ent + 0x364, in_zep) && in_zep != 0) continue;
 
+            // Skip invisible (probe BR 2026-12-17): BitArrayBoolean visible di +0xB70/+0xB80
+            // (m_Value @obj+0x10). Fase kabin/pesawat: pattern fffffff9/f3 atau fd/fb = hidden
+            // dari pemain lokal; berubah jadi all-ones saat terlihat/kena damage. Gagal baca
+            // = pertahankan (konservatif, hindari lubang ESP gara-gara read gagal sesaat).
+            bool vis_hidden = false;
+            {
+                const uintptr_t vis_offs[2] = {0xB70, 0xB80};
+                for (uintptr_t vo : vis_offs) {
+                    uintptr_t vobj = read_pointer(pid, ent + vo);
+                    if (!is_valid_ptr(vobj)) continue;
+                    uint32_t vbits = 0;
+                    if (try_read(pid, vobj + 0x10, vbits) && vbits != 0xFFFFFFFFu) { vis_hidden = true; break; }
+                }
+            }
+            if (vis_hidden) continue;
+
             Vector3 e_base{}; if (!try_get_player_pos(pid, ent, e_base)) continue;
             float dist = local_pos.DistanceTo(e_base);
             if (!std::isfinite(dist)) continue;
