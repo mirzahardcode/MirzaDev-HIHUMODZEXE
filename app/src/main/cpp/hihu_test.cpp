@@ -626,8 +626,10 @@ int main(int argc, char** argv) {
             }
         };
         std::vector<ProbeState> states;
-        std::printf("[STATEPROBE] sampling 120x @500ms. Toggle invis skill / bunuh bot / fase pesawat sekarang.\n");
-        for (int sample = 0; sample < 120; sample++) {
+        int total_samples = 120;
+        if (argc > 3) { int v = std::atoi(argv[3]); if (v > 0) total_samples = v; }
+        std::printf("[STATEPROBE] sampling %dx @500ms. Toggle invis skill / bunuh bot / fase pesawat sekarang.\n", total_samples);
+        for (int sample = 0; sample < total_samples; sample++) {
             for (int i = 0; i < count; i++) {
                 uintptr_t ent = read_pointer(pid, entries + 0x20 + (i * 24) + 0x10);
                 if (!is_valid_ptr(ent)) continue;

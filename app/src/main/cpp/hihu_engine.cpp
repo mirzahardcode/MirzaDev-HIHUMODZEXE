@@ -379,6 +379,15 @@ int read_head_pct() {
     return v;
 }
 
+// Instrumentasi Fase 0: flag debug statistik tick (hihu_debug.txt isi "1"), default off.
+bool read_debug_enabled() {
+    std::ifstream f("/data/local/tmp/hihu_debug.txt");
+    if (!f.is_open()) return false;
+    std::string s;
+    if (!std::getline(f, s) || s.empty()) return false;
+    return s[0] == '1';
+}
+
 // Backend dari file /data/local/tmp/hihu_backend.txt: "proc_mem" -> Driver 6 Zytron
 // (/proc/pid/mem pread/pwrite), selain itu process_vm (default, perilaku lama).
 // Guard lab: proc_mem HANYA aktif buat package game sendiri (ANTI-CHEAT LAB),
@@ -1004,6 +1013,13 @@ int main(int argc, char** argv) {
             g_aim_local.store(0, std::memory_order_relaxed);
         };
 
+        // Instrumentasi Fase 0: statistik tick (hanya dicetak kalau hihu_debug.txt = "1").
+        long long tick_start_ns = monotonic_ns();
+        static int tickEnemyEmits = 0, tickBoneEmits = 0, tickBytes = 0;
+        static std::vector<std::pair<std::string, int>> tickBoneDetail;
+        tickEnemyEmits = 0; tickBoneEmits = 0; tickBytes = 0;
+        tickBoneDetail.clear();
+
         if (pid <= 0 || !process_matches_package(pid, pkg)) { pid = get_pid_by_package(pkg); base = 0; gf_static = 0; if (pid <= 0) { clearAimGate(); silentWait("NO_PID", 500000); continue; } }
         if (!is_valid_ptr(base)) { base = get_module_base(pid, "libil2cpp.so"); if (!is_valid_ptr(base)) { clearAimGate(); silentWait("NO_BASE", 500000); continue; } }
         if (!is_valid_ptr(gf_static)) {
@@ -1271,26 +1287,33 @@ int main(int argc, char** argv) {
                 }
             }
 
+            bool emit_boxed = false;
             if (head_ok && foot_ok &&
                 sp_head.x >= -240.0f && sp_head.x <= 2160.0f && sp_head.y >= -135.0f && sp_head.y <= 1215.0f &&
                 sp_foot.x >= -240.0f && sp_foot.x <= 2160.0f && sp_foot.y >= -135.0f && sp_foot.y <= 1215.0f &&
                 sp_head.y < sp_foot.y) {
 
                 // Format ESP: ENEMY|Nama|HP|HeadX|HeadY|FootX|FootY|Jarak
-                std::printf("ENEMY|%s|%u|%.1f|%.1f|%.1f|%.1f|%.2f\n",
+                tickBytes += std::printf("ENEMY|%s|%u|%.1f|%.1f|%.1f|%.1f|%.2f\n",
                             nm.c_str(), hp, sp_head.x, sp_head.y, sp_foot.x, sp_foot.y, dist);
+                tickEnemyEmits++;
+                emit_boxed = true;
                 anyEnemy = true;
             }
 
             // EKSTRAKSI BONE ZYTRON (9 Titik) — pakai boneWorld/boneOk yang sama dengan box
+            int enemyBoneEmits = 0;
             for (int b_idx = 0; b_idx < 9; b_idx++) {
                 if (!boneOk[b_idx]) continue;
                 Vector2 bone_screen;
                 if (found_matrix && WorldToScreen(boneWorld[b_idx], viewMatrix, projMatrix, 1920.0f, 1080.0f, bone_screen)) {
-                    std::printf("BONE|%s|%d|%.1f|%.1f\n", nm.c_str(), b_idx, bone_screen.x, bone_screen.y);
+                    tickBytes += std::printf("BONE|%s|%d|%.1f|%.1f\n", nm.c_str(), b_idx, bone_screen.x, bone_screen.y);
+                    tickBoneEmits++;
+                    enemyBoneEmits++;
                     anyEnemy = true;
                 }
             }
+            if (emit_boxed) tickBoneDetail.push_back({nm, enemyBoneEmits});
 
             std::fflush(stdout);
         }
@@ -1332,6 +1355,20 @@ int main(int argc, char** argv) {
                             fov_found ? best_fov_dist : -1.0f, fov_radius,
                             found_enemy ? nearest.name.c_str() : "-", nearest.distance,
                             found_matrix ? 1 : 0);
+                if (read_debug_enabled()) {
+                    std::string detail;
+                    for (auto& pr : tickBoneDetail) {
+                        if (!detail.empty()) detail += ",";
+                        detail += pr.first;
+                        detail += ":";
+                        detail += std::to_string(pr.second);
+                    }
+                    std::printf("[TICKDBG] tickMs=%.1f ents=%d kept=%zu enemies=%d bones=%d bytes=%d boxed=[%s]\n",
+                                (monotonic_ns() - tick_start_ns) / 1e6,
+                                count, player_ptrs.size(), tickEnemyEmits, tickBoneEmits, tickBytes,
+                                detail.c_str());
+                    std::fflush(stdout);
+                }
             }
         }
 
