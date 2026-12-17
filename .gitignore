@@ -33,3 +33,8 @@ local.properties
 /test1
 /test2
 /hihu.mp3
+
+# Cache Kotlin daemon + artefak binary .so di root (build manual, jangan masuk repo)
+/.kotlin/
+/arm64-v8a.so
+/armeabi-v7a.so
