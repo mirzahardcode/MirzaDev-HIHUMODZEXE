@@ -615,7 +615,7 @@ int main(int argc, char** argv) {
         // comp = *(weapon+0x90); is_firing = *(byte*)(comp+0x20)  [kalau EnableIsFiringCache]
         uintptr_t comp = read_pointer(pid, weapon + 0x90);
         uint8_t enableCache = 0;
-        try_read(pid, gf_static + 0x1935, enableCache);  // GameFacade.EnableIsFiringCache
+        try_read(pid, gf_static + 0x1aed, enableCache);  // GameFacade.EnableIsFiringCache OB56 (OB55: 0x1935)
         std::cout << "  comp (weapon+0x90, OABOHNENNOA) = 0x" << std::hex << comp << std::dec
                   << " class=\"" << get_object_class_name(pid, comp) << "\""
                   << " EnableIsFiringCache(gf_static+0x1935)=" << (int)enableCache << "\n";
