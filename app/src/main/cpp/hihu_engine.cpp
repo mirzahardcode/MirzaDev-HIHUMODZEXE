@@ -413,6 +413,7 @@ static std::atomic<int> g_aim_pid{0};
 static std::atomic<uintptr_t> g_aim_local{0};
 static std::atomic<uintptr_t> g_aim_target{0};
 static std::atomic<bool> g_aim_target_active{false};
+static std::atomic<long long> g_aim_tick_ns{0}; // monotonic_ns publish sukses terakhir scanner (freshness gate aim thread)
 
 // aim_silent_thread (libsocket_decrypted.so @0x15a670): busy-loop sched_yield, BUKAN nebeng loop 30 FPS.
 // Aktif hanya kalau silent enabled + target aktif; target mati (byte +0x7c) -> sleep 1ms; nggak aktif -> 50ms.
@@ -440,8 +441,10 @@ static std::atomic<bool> g_aim_target_active{false};
         int pid = g_aim_pid.load(std::memory_order_relaxed);
         uintptr_t local_ent = g_aim_local.load(std::memory_order_relaxed);
         uintptr_t target = g_aim_target.load(std::memory_order_relaxed);
+        // Freshness: publish scanner terakhir harus <200ms; lebih tua = match berakhir -> jangan nulis.
         if (!enabled || pid <= 0 || !is_valid_ptr(local_ent) || !is_valid_ptr(target) ||
-            !g_aim_target_active.load(std::memory_order_relaxed)) {
+            !g_aim_target_active.load(std::memory_order_relaxed) ||
+            now_ns - g_aim_tick_ns.load(std::memory_order_relaxed) > 200000000LL) {
             usleep(50000); // 50ms, sama kayak cabang inactive Zytron
             continue;
         }
@@ -992,9 +995,17 @@ int main(int argc, char** argv) {
             if (++failStreak >= 12) emit_waiting(reason);
             usleep(us);
         };
+        // Tick gagal: matikan gate aim SEKETIKA. Tanpa ini aim thread terus nulis ke objek
+        // yang sudah di-free game setelah match berakhir (kandidat koruptor heap -> crash
+        // AssetGarbageCol libil2cpp+0xa1f9ee8, tombstone_13/_14 2026-12-17).
+        auto clearAimGate = [&]() {
+            g_aim_target_active.store(false, std::memory_order_relaxed);
+            g_aim_target.store(0, std::memory_order_relaxed);
+            g_aim_local.store(0, std::memory_order_relaxed);
+        };
 
-        if (pid <= 0 || !process_matches_package(pid, pkg)) { pid = get_pid_by_package(pkg); base = 0; gf_static = 0; if (pid <= 0) { silentWait("NO_PID", 500000); continue; } }
-        if (!is_valid_ptr(base)) { base = get_module_base(pid, "libil2cpp.so"); if (!is_valid_ptr(base)) { silentWait("NO_BASE", 500000); continue; } }
+        if (pid <= 0 || !process_matches_package(pid, pkg)) { pid = get_pid_by_package(pkg); base = 0; gf_static = 0; if (pid <= 0) { clearAimGate(); silentWait("NO_PID", 500000); continue; } }
+        if (!is_valid_ptr(base)) { base = get_module_base(pid, "libil2cpp.so"); if (!is_valid_ptr(base)) { clearAimGate(); silentWait("NO_BASE", 500000); continue; } }
         if (!is_valid_ptr(gf_static)) {
             StaticInfo si;
             if (!resolve_game_facade_static(pid, base, si)) {
@@ -1005,24 +1016,24 @@ int main(int argc, char** argv) {
                     //             (unsigned long)si.klass, (unsigned long)si.fields, si.fieldsOff);
                     // std::fflush(stdout);
                 }
-                silentWait("NO_STATIC", 250000); continue;
+                clearAimGate(); silentWait("NO_STATIC", 250000); continue;
             }
             gf_static = si.fields;
         }
 
         uintptr_t match_game = read_pointer(pid, gf_static + 0x8); if (!is_valid_ptr(match_game)) match_game = read_pointer(pid, gf_static + 0x0);
-        if (!is_valid_ptr(match_game)) { gf_static = 0; silentWait("NO_MATCH", 250000); continue; }
+        if (!is_valid_ptr(match_game)) { gf_static = 0; clearAimGate(); silentWait("NO_MATCH", 250000); continue; }
 
         uintptr_t dict_ptr = read_pointer(pid, match_game + 0xc8);
-        if (!is_valid_ptr(dict_ptr)) { silentWait("NO_DICT", 500000); continue; }
+        if (!is_valid_ptr(dict_ptr)) { clearAimGate(); silentWait("NO_DICT", 500000); continue; }
         uintptr_t entries = read_pointer(pid, dict_ptr + 0x18); int32_t count = 0;
-        if (!is_valid_ptr(entries) || !try_read(pid, dict_ptr + 0x20, count) || count <= 0 || count > 512) { silentWait("NO_ENTRIES", 250000); continue; }
+        if (!is_valid_ptr(entries) || !try_read(pid, dict_ptr + 0x20, count) || count <= 0 || count > 512) { clearAimGate(); silentWait("NO_ENTRIES", 250000); continue; }
 
         size_t buf_sz = count * 24; if (raw_entries.size() < buf_sz) raw_entries.resize(buf_sz);
         // Retry sekali untuk bulk read; gagal dua kali baru dihitung sebagai kegagalan.
         if (!read_bytes(pid, entries + 0x20, raw_entries.data(), buf_sz) &&
             !read_bytes(pid, entries + 0x20, raw_entries.data(), buf_sz)) {
-            silentWait("NO_READ", 150000); continue;
+            clearAimGate(); silentWait("NO_READ", 150000); continue;
         }
         failStreak = 0; // tick berhasil membaca dict, reset hitungan kegagalan
 
@@ -1059,7 +1070,7 @@ int main(int argc, char** argv) {
                 if (local_color.empty()) local_color = last_local_color;
                 found_local = true;
             } else {
-                silentWait("NO_LOCAL", 150000); continue;
+                clearAimGate(); silentWait("NO_LOCAL", 150000); continue;
             }
         } else {
             last_local_ent = local_ent;
@@ -1298,6 +1309,7 @@ int main(int argc, char** argv) {
         g_aim_pid.store(pid, std::memory_order_relaxed);
         g_aim_local.store(local_ent, std::memory_order_relaxed);
         g_aim_target.store(fov_found ? fov_target.base_ent : 0, std::memory_order_relaxed);
+        g_aim_tick_ns.store(monotonic_ns(), std::memory_order_relaxed);
         g_aim_target_active.store(fov_found, std::memory_order_relaxed);
 
         // Radius FOV buat buletan di overlay Kotlin (basis 1920x1080, Kotlin yg scale ke layar HP)
