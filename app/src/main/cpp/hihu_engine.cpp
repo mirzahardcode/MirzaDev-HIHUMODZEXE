@@ -1265,7 +1265,7 @@ int main(int argc, char** argv) {
             bool foot_ok = found_matrix && WorldToScreen(foot_pos, viewMatrix, projMatrix, 1920.0f, 1080.0f, sp_foot);
 
             // hp dibaca sekali di awal loop entity (filter downed/corpse di atas).
-            std::string nm = read_il2cpp_string(pid, read_pointer(pid, ent + 0x4a0));
+            std::string nm = read_il2cpp_string(pid, read_pointer(pid, ent + 0x518)); // OriginalNickName OB56 (+0x4a0 itu bool is_local, bukan nama)
             if (nm.empty()) nm = get_object_class_name(pid, ent);
             nm = sanitize(nm); if (nm.empty()) nm = "UNKNOWN";
 

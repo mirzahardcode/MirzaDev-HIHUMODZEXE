@@ -864,11 +864,10 @@ class OverlayService : Service() {
                     break
                 }
                 if (engineGeneration.get() != myGen) break
-                Log.d("EngineData", "RAW STDOUT: $line")
-                uiHandler.post {
-                    if (engineGeneration.get() == myGen && isEngineRunning.get()) {
-                        parseAndDisplay(line)
-                    }
+                // Parse di reader thread (bukan main): main thread bebas buat sentuh/draw.
+                // Mutasi TextView dibungkus post di dalam parseAndDisplay/dispatchEnemies.
+                if (isEngineRunning.get()) {
+                    parseAndDisplay(line, myGen)
                 }
             }
         } catch (e: Exception) {
@@ -898,8 +897,9 @@ class OverlayService : Service() {
     private val boneLock = Any()
     private val currentBones = mutableMapOf<String, MutableMap<Int, PointF>>()
 
-    private fun parseAndDisplay(line: String) {
+    private fun parseAndDisplay(line: String, myGen: Long) {
         if (line.isBlank()) return
+        if (engineGeneration.get() != myGen) return
 
         // Abaikan semua baris diagnostik engine ([TEAM_DBG], [BONE_ALT], [UMA_DICT], [BONE_SCAN], dll.)
         val ignoredPrefixes = arrayOf("DBG|", "CAND|", "CTRL|", "CONST", "CHG-")
@@ -919,14 +919,18 @@ class OverlayService : Service() {
         }
         // Penanda akhir tick dari engine: kirim snapshot musuh ke view lalu bersihkan list
         if (line.startsWith("FRAME_END")) {
-            dispatchEnemies()
+            dispatchEnemies(myGen)
             return
         }
         // Radius FOV silent aim dari engine (basis 1920x1080) buat buletan di overlay
         if (line.startsWith("FOV|")) {
             val radius = line.removePrefix("FOV|").trim().toFloatOrNull()
-            if (radius != null && ::espOverlayView.isInitialized) {
-                espOverlayView.setFovRadius(radius)
+            if (radius != null) {
+                uiHandler.post {
+                    if (engineGeneration.get() == myGen && ::espOverlayView.isInitialized) {
+                        espOverlayView.setFovRadius(radius)
+                    }
+                }
             }
             return
         }
@@ -947,7 +951,9 @@ class OverlayService : Service() {
         if (rawName == "WAITING" || rawName.startsWith("WAITING")) {
             waitingStreak++
             if (waitingStreak >= 3) {
-                clearTargetDisplay("WAITING", 0xFFFFD54F.toInt())
+                uiHandler.post {
+                    if (engineGeneration.get() == myGen) clearTargetDisplay("WAITING", 0xFFFFD54F.toInt())
+                }
                 logDebugThrottled("state=WAITING")
             }
             return
@@ -960,41 +966,40 @@ class OverlayService : Service() {
         val distVal = distStr.toFloatOrNull()
 
         hasValidAimThisTick = true
-        tvTargetName.text = displayName
-        tvTargetHp.text = hpInt?.toString() ?: if (hpStr.isNotEmpty()) hpStr else "-"
-        tvTargetDist.text = if (distVal != null) String.format(Locale.US, "%.1fm", distVal) else if (distStr.isNotEmpty() && distStr != "0.00") "${distStr}m" else "-"
+        // Mutasi TextView wajib main thread; parsing sisanya tetap di reader thread.
+        uiHandler.post {
+            if (engineGeneration.get() != myGen) return@post
+            tvTargetName.text = displayName
+            tvTargetHp.text = hpInt?.toString() ?: if (hpStr.isNotEmpty()) hpStr else "-"
+            tvTargetDist.text = if (distVal != null) String.format(Locale.US, "%.1fm", distVal) else if (distStr.isNotEmpty() && distStr != "0.00") "${distStr}m" else "-"
 
-        if (sxStr == "NO_CAM" || syStr == "NO_CAM") {
-            tvTargetXY.text = "NO_CAM"
-            updateDataState("NO_CAM", 0xFFFFB74D.toInt())
-            if (::espOverlayView.isInitialized) {
-                espOverlayView.clearAimTarget()
-            }
-        } else {
-            val sx = sxStr.toFloatOrNull()
-            val sy = syStr.toFloatOrNull()
-            if (sx != null && sy != null && sx >= 0f && sy >= 0f) {
-                tvTargetXY.text = String.format(Locale.US, "%.1f, %.1f", sx, sy)
-                updateDataState("VALID", 0xFF4CAF50.toInt())
-
-                if (isAimLineEnabled && ::espOverlayView.isInitialized) {
-                    espOverlayView.updateAimTarget(sx, sy, true)
-                } else if (::espOverlayView.isInitialized) {
-                    espOverlayView.clearAimTarget()
-                }
-            } else {
-                tvTargetXY.text = "-"
-                updateDataState("VALID", 0xFF4CAF50.toInt())
+            if (sxStr == "NO_CAM" || syStr == "NO_CAM") {
+                tvTargetXY.text = "NO_CAM"
+                updateDataState("NO_CAM", 0xFFFFB74D.toInt())
                 if (::espOverlayView.isInitialized) {
                     espOverlayView.clearAimTarget()
                 }
+            } else {
+                val sx = sxStr.toFloatOrNull()
+                val sy = syStr.toFloatOrNull()
+                if (sx != null && sy != null && sx >= 0f && sy >= 0f) {
+                    tvTargetXY.text = String.format(Locale.US, "%.1f, %.1f", sx, sy)
+                    updateDataState("VALID", 0xFF4CAF50.toInt())
+
+                    if (isAimLineEnabled && ::espOverlayView.isInitialized) {
+                        espOverlayView.updateAimTarget(sx, sy, true)
+                    } else if (::espOverlayView.isInitialized) {
+                        espOverlayView.clearAimTarget()
+                    }
+                } else {
+                    tvTargetXY.text = "-"
+                    updateDataState("VALID", 0xFF4CAF50.toInt())
+                    if (::espOverlayView.isInitialized) {
+                        espOverlayView.clearAimTarget()
+                    }
+                }
             }
         }
-
-        Log.d(
-            "EngineData",
-            "PARSED TARGET -> Name: $displayName | HP: ${tvTargetHp.text} | XY: ${tvTargetXY.text} | Dist: ${tvTargetDist.text}"
-        )
         logDebugThrottled("name=$displayName hp=$hpStr sx=$sxStr sy=$syStr z=$zStr dist=$distStr")
     }
 
@@ -1006,8 +1011,6 @@ class OverlayService : Service() {
         val index = f[2].trim().toIntOrNull() ?: return
         val x = f[3].trim().toFloatOrNull() ?: return
         val y = f[4].trim().toFloatOrNull() ?: return
-
-        Log.d("BONE_POS", "Bone: $name | Idx: $index | X: $x | Y: $y")
 
         synchronized(boneLock) {
             currentBones.getOrPut(name) { mutableMapOf() }[index] = PointF(x, y)
@@ -1031,7 +1034,8 @@ class OverlayService : Service() {
         }
     }
 
-    private fun dispatchEnemies() {
+    private fun dispatchEnemies(myGen: Long) {
+        // Snapshot + clear di reader thread (parse sudah di sini); update view di-post ke main.
         val snapshot = synchronized(enemyLock) {
             val s = currentEnemies.toList()
             currentEnemies.clear()
@@ -1045,30 +1049,36 @@ class OverlayService : Service() {
         if (snapshot.isEmpty()) {
             // Beberapa tick kosong berturut-turut baru hapus garis (anti-kedip)
             emptyFrameStreak++
-            if (emptyFrameStreak >= 3 && ::espOverlayView.isInitialized) {
-                espOverlayView.updateEnemies(emptyList(), isEspLineEnabled)
-                espOverlayView.updateBones(emptyMap())
-            }
         } else {
             emptyFrameStreak = 0
             waitingStreak = 0
-            if (::espOverlayView.isInitialized) {
-                espOverlayView.updateEnemies(snapshot, isEspLineEnabled)
-                espOverlayView.updateBones(bonesSnapshot)
-            }
         }
         // Info panel pakai musuh terdekat yang dikirim frame ini
         val first = snapshot.minByOrNull { it.dist }
-        if (first != null) {
-            if (::tvTargetName.isInitialized) {
-                tvTargetName.text = first.name
-                tvTargetHp.text = first.hp.toString()
-                tvTargetXY.text = String.format(Locale.US, "H:%.1f, %.1f", first.headX, first.headY)
-                tvTargetDist.text = String.format(Locale.US, "%.1fm", first.dist)
+        val hadValidAim = hasValidAimThisTick
+        val emptyStreakNow = emptyFrameStreak
+        uiHandler.post {
+            if (engineGeneration.get() != myGen) return@post
+            if (snapshot.isEmpty()) {
+                if (emptyStreakNow >= 3 && ::espOverlayView.isInitialized) {
+                    espOverlayView.updateEnemies(emptyList(), isEspLineEnabled)
+                    espOverlayView.updateBones(emptyMap())
+                }
+            } else if (::espOverlayView.isInitialized) {
+                espOverlayView.updateEnemies(snapshot, isEspLineEnabled)
+                espOverlayView.updateBones(bonesSnapshot)
             }
-            updateDataState("ENEMY x${snapshot.size}", 0xFF4CAF50.toInt())
-        } else if (!hasValidAimThisTick && emptyFrameStreak >= 3) {
-            updateDataState("WAITING", 0xFFFFD54F.toInt())
+            if (first != null) {
+                if (::tvTargetName.isInitialized) {
+                    tvTargetName.text = first.name
+                    tvTargetHp.text = first.hp.toString()
+                    tvTargetXY.text = String.format(Locale.US, "H:%.1f, %.1f", first.headX, first.headY)
+                    tvTargetDist.text = String.format(Locale.US, "%.1fm", first.dist)
+                }
+                updateDataState("ENEMY x${snapshot.size}", 0xFF4CAF50.toInt())
+            } else if (!hadValidAim && emptyStreakNow >= 3) {
+                updateDataState("WAITING", 0xFFFFD54F.toInt())
+            }
         }
         hasValidAimThisTick = false
     }

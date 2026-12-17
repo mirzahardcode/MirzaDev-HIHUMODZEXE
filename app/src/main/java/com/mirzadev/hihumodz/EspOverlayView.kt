@@ -161,14 +161,6 @@ class EspOverlayView @JvmOverloads constructor(
         }
         espEnabled = enabled
 
-        // Log koordinat kepala/kaki buat cek stabilitas & proporsi (persiapan ESP Box)
-        for (e in list) {
-            Log.d(
-                "ESP_BOX_DEBUG",
-                "Head: ${e.headX}, ${e.headY} | Foot: ${e.footX}, ${e.footY} | HP: ${e.hp} | ${e.name} | ${e.dist}m"
-            )
-        }
-
         postInvalidate()
     }
 
