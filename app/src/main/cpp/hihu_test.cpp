@@ -600,6 +600,8 @@ int main(int argc, char** argv) {
             bool is_local = false;
             uint16_t hp = 0; bool hp_ok = false;
             uint8_t dead = 0, zep = 0;
+            uint8_t veh = 0, fkd = 0;
+            uint32_t xpose = 0;
             uint32_t bits[3] = {0, 0, 0};
             bool bits_ok[3] = {false, false, false};
             int32_t mode[3] = {0, 0, 0};
@@ -617,6 +619,9 @@ int main(int argc, char** argv) {
             }
             try_read(pid, s.ent + 0x7c, s.dead);
             try_read(pid, s.ent + 0x364, s.zep);
+            try_read(pid, s.ent + 0x578, s.veh);   // m_GetInVehicle (dump Player)
+            try_read(pid, s.ent + 0xE8, s.fkd);    // IsFrozenKnockDown (dump Player)
+            try_read(pid, s.ent + 0x78, s.xpose);  // posture/state word (base class)
             for (int k = 0; k < 3; k++) {
                 s.bits_ok[k] = false; s.bits[k] = 0; s.mode[k] = 0;
                 uintptr_t obj = read_pointer(pid, s.ent + cand[k]);
@@ -651,9 +656,10 @@ int main(int argc, char** argv) {
                 ProbeState cur = *st;
                 read_state(cur);
                 if (fresh || sample == 0) {
-                    std::printf("  [s%d] %s%s ent=0x%lx hp=%s%u dead=%u zep=%u bits=%08x/%08x/%08x mode=%d/%d/%d\n",
+                    std::printf("  [s%d] %s%s ent=0x%lx hp=%s%u dead=%u zep=%u veh=%u fkd=%u xpose=%u bits=%08x/%08x/%08x mode=%d/%d/%d\n",
                                 sample, st->is_local ? "[LOCAL] " : "", cur.name.c_str(), (unsigned long)ent,
                                 cur.hp_ok ? "" : "(fail)", cur.hp, cur.dead, cur.zep,
+                                cur.veh, cur.fkd, cur.xpose,
                                 cur.bits[0], cur.bits[1], cur.bits[2], cur.mode[0], cur.mode[1], cur.mode[2]);
                     *st = cur;
                     continue;
@@ -665,6 +671,12 @@ int main(int argc, char** argv) {
                     std::printf("  [s%d] %s IsDead %u -> %u\n", sample, cur.name.c_str(), st->dead, cur.dead);
                 if (cur.zep != st->zep)
                     std::printf("  [s%d] %s isInZeppelin %u -> %u\n", sample, cur.name.c_str(), st->zep, cur.zep);
+                if (cur.veh != st->veh)
+                    std::printf("  [s%d] %s m_GetInVehicle %u -> %u\n", sample, cur.name.c_str(), st->veh, cur.veh);
+                if (cur.fkd != st->fkd)
+                    std::printf("  [s%d] %s IsFrozenKnockDown %u -> %u\n", sample, cur.name.c_str(), st->fkd, cur.fkd);
+                if (cur.xpose != st->xpose)
+                    std::printf("  [s%d] %s xpose78 %u -> %u\n", sample, cur.name.c_str(), st->xpose, cur.xpose);
                 for (int k = 0; k < 3; k++) {
                     if (cur.bits_ok[k] != st->bits_ok[k] || cur.bits[k] != st->bits[k] || cur.mode[k] != st->mode[k])
                         std::printf("  [s%d] %s bits0x%lx %08x -> %08x (ok %d->%d mode %d->%d)\n",
