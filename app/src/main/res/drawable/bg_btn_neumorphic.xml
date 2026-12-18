@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Neumorphic login button: dual soft shadows (dark bottom-right, light top-left)
+     behind the brand accent gradient. Drop-in replacement for bg_btn_primary. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/hm_disabled" />
+            <corners android:radius="16dp" />
+        </shape>
+    </item>
+    <item>
+        <ripple android:color="#33FFFFFF">
+            <item>
+                <layer-list>
+                    <!-- dark shadow, offset down-right -->
+                    <item
+                        android:bottom="-3dp"
+                        android:left="3dp"
+                        android:right="-3dp"
+                        android:top="3dp">
+                        <shape android:shape="rectangle">
+                            <solid android:color="#66000000" />
+                            <corners android:radius="16dp" />
+                        </shape>
+                    </item>
+                    <!-- light shadow, offset up-left -->
+                    <item
+                        android:bottom="3dp"
+                        android:left="-3dp"
+                        android:right="3dp"
+                        android:top="-3dp">
+                        <shape android:shape="rectangle">
+                            <solid android:color="#4DFFFFFF" />
+                            <corners android:radius="16dp" />
+                        </shape>
+                    </item>
+                    <!-- main brand gradient surface -->
+                    <item>
+                        <shape android:shape="rectangle">
+                            <gradient
+                                android:angle="0"
+                                android:endColor="@color/hm_accent_end"
+                                android:startColor="@color/hm_accent" />
+                            <corners android:radius="16dp" />
+                        </shape>
+                    </item>
+                </layer-list>
+            </item>
+        </ripple>
+    </item>
+</selector>

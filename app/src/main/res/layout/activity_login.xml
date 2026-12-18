@@ -135,7 +135,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
                 android:layout_marginTop="20dp"
-                android:background="@drawable/bg_btn_primary"
+                android:background="@drawable/bg_btn_neumorphic"
                 android:backgroundTint="@null"
                 android:letterSpacing="0.1"
                 android:stateListAnimator="@null"
