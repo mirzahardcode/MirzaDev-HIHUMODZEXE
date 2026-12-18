@@ -1,18 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="320dp"
     android:layout_height="wrap_content"
-    app:cardBackgroundColor="#000000"
-    app:cardCornerRadius="12dp"
-    app:cardElevation="8dp"
-    app:strokeColor="#222825"
-    app:strokeWidth="1dp">
+    android:background="@drawable/bg_overlay_card"
+    android:elevation="8dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#000000"
+        android:background="@android:color/transparent"
         android:orientation="vertical">
 
         <!-- ============================================================
@@ -819,4 +816,4 @@
             </FrameLayout>
         </LinearLayout>
     </LinearLayout>
-</com.google.android.material.card.MaterialCardView>
+</FrameLayout>

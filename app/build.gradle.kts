@@ -16,6 +16,9 @@ android {
         versionName = "1.8.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
         externalNativeBuild {
             cmake {
                 cppFlags("-O3 -flto")
@@ -46,9 +49,24 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    androidResources {
+        // App cuma bahasa Indonesia; buang 85 terjemahan locale dari library (appcompat dll)
+        localeFilters += listOf("in")
+    }
     packaging {
         jniLibs {
             useLegacyPackaging = true
+        }
+        resources {
+            excludes += listOf(
+                "META-INF/androidx/**",
+                "META-INF/com.google.android.material_material.version",
+                "META-INF/com/android/build/**",
+                "META-INF/kotlinx_coroutines_*.version",
+                "META-INF/version-control-info.textproto",
+                "DebugProbesKt.bin",
+                "kotlin/**"
+            )
         }
     }
 }
@@ -56,8 +74,6 @@ android {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
-    implementation(libs.material)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)

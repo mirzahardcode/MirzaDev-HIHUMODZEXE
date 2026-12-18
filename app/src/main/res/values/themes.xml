@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Base theme with AppCompat fallback so all ?attr/ resolve even on odd ROMs -->
-    <style name="Base.Theme.HIHUMODZEXE" parent="Theme.Material3.DayNight.NoActionBar">
+    <!-- Base theme AppCompat (Material Components sudah dibuang) -->
+    <style name="Base.Theme.HIHUMODZEXE" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="colorPrimary">@color/hm_accent</item>
-        <item name="colorOnPrimary">@color/white</item>
-        <!-- Fallback values kalau Material3 attrs tidak ada -->
+        <!-- Fallback biar ?attr/selectableItemBackgroundBorderless resolve di ROM aneh -->
         <item name="selectableItemBackgroundBorderless">
             ?android:attr/selectableItemBackgroundBorderless
         </item>
