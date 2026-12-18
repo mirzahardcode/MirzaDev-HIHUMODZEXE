@@ -3,6 +3,5 @@
 -keep class com.mirzadev.hihumodz.** { *; }
 -keepclassmembers class com.mirzadev.hihumodz.** { *; }
 
-# Keep Compose & AndroidX components
--keep class androidx.compose.** { *; }
--dontwarn androidx.compose.**
+# HIHU MODZ: kode app sengaja tidak di-keep di sini.
+# Component manifest & native method di-keep otomatis oleh AGP / default rules.
