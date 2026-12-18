@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+    <path
+        android:pathData="M 152,144 C 116,144 116,192 116,222 C 116,244 92,256 92,256 C 92,256 116,268 116,290 C 116,320 116,368 152,368"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="20"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M 360,144 C 396,144 396,192 396,222 C 396,244 420,256 420,256 C 420,256 396,268 396,290 C 396,320 396,368 360,368"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="20"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <path android:fillColor="#FFFFFFFF" android:pathData="M 188,186 C 188,179.37 193.37,174 200,174 L 210,174 C 216.63,174 222,179.37 222,186 L 222,326 C 222,332.63 216.63,338 210,338 L 200,338 C 193.37,338 188,332.63 188,326 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M 290,186 C 290,179.37 295.37,174 302,174 L 312,174 C 318.63,174 324,179.37 324,186 L 324,326 C 324,332.63 318.63,338 312,338 L 302,338 C 295.37,338 290,332.63 290,326 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M 214,246 C 214,242.69 216.69,240 220,240 L 292,240 C 295.31,240 298,242.69 298,246 L 298,268 C 298,271.31 295.31,274 292,274 L 220,274 C 216.69,274 214,271.31 214,268 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M 295.03,143.68 L 333.64,154.02 C 338.80,155.40 341.87,160.69 340.49,165.85 L 330.15,204.46 C 328.77,209.62 323.48,212.69 318.32,211.31 L 279.71,200.97 C 274.55,199.59 271.48,194.30 272.86,189.14 L 283.20,150.53 C 284.58,145.37 289.87,142.30 295.03,143.68 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M 210,368 C 210,364.69 212.69,362 216,362 L 296,362 C 299.31,362 302,364.69 302,368 L 302,386 C 302,389.31 299.31,392 296,392 L 216,392 C 212.69,392 210,389.31 210,386 Z" />
+</vector>
