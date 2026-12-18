@@ -1007,7 +1007,8 @@ static Matrix4x4 TransposeM(const Matrix4x4& a) {
 
 int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
-    const std::string pkg = (argc > 1) ? argv[1] : "com.dts.freefiremax";
+    const char* env_pkg = getenv("HIHU_PKG");
+    const std::string pkg = (argc > 1 && argv[1][0] != '\0') ? argv[1] : (env_pkg != nullptr && env_pkg[0] != '\0' ? env_pkg : "com.dts.freefiremax");
     g_mem_backend.store(read_mem_backend(pkg), std::memory_order_relaxed);
     std::thread(aim_silent_thread_fn).detach(); // niruin thread spawn Zytron (FUN_0012110c -> LAB_0015a66c)
     const float yOffset = (argc > 3) ? static_cast<float>(std::atof(argv[3])) : 1.1f; // meter Y ke titik badan
