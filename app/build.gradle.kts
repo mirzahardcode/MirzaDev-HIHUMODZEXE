@@ -54,6 +54,10 @@ android {
         localeFilters += listOf("in")
     }
     packaging {
+        dex {
+            // Trade-off: dex dikompres di APK (file lebih kecil) vs mmap direct (startup lebih cepat)
+            useLegacyPackaging = true
+        }
         jniLibs {
             useLegacyPackaging = true
         }
