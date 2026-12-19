@@ -78,6 +78,7 @@ class OverlayService : Service() {
 
     // Engine Lifecycle & IPC Fields
     private var engineProcess: Process? = null
+    private var engineProcName: String = "" // nama acak binary engine per-start (footprint stealth)
     private val isEngineRunning = AtomicBoolean(false)
     private val engineGeneration = AtomicLong(0L)
     private var controlExecutor: ExecutorService? = null
@@ -829,7 +830,12 @@ class OverlayService : Service() {
                     Log.e("EngineService", "EngineService: native library libhihu_engine.so not found anywhere!")
                 }
 
-                val copyCmd = "pkill -9 hihu_engine; cp -f ${appEngineFile.absolutePath} /data/local/tmp/hihu_engine && chmod 755 /data/local/tmp/hihu_engine"
+                // Footprint stealth: nama acak 6 huruf (pola /data/<acak> (deleted) Zytron),
+                // tidak ada string "hihu"/package di path maupun cmdline engine.
+                val randName = buildString(6) { val letters = ('a'..'z'); repeat(6) { append(letters.random()) } }
+                engineProcName = randName
+                val enginePath = "/data/local/tmp/$randName"
+                val copyCmd = "pkill -9 -f '/data/local/tmp/[a-z][a-z][a-z][a-z][a-z][a-z]'; cp -f ${appEngineFile.absolutePath} $enginePath && chmod 755 $enginePath; rm -f /data/local/tmp/hihu_engine"
                 val cpProc = ProcessBuilder("su", "-c", copyCmd).start()
                 val cpExit = cpProc.waitFor()
                 Log.d("EngineService", "EngineService: root copy & chmod exit code=$cpExit")
@@ -838,7 +844,6 @@ class OverlayService : Service() {
                     return@execute
                 }
 
-                val enginePath = "/data/local/tmp/hihu_engine"
                 val testProc = ProcessBuilder("su", "-c", "test -x $enginePath").start()
                 val testExit = testProc.waitFor()
                 if (testExit != 0) {
@@ -865,13 +870,16 @@ class OverlayService : Service() {
                     return@execute
                 }
 
-                val pb = ProcessBuilder("su", "-c", "$enginePath $targetPkg")
+                // Tanpa argv: package via env HIHU_PKG (tak terlihat di cmdline);
+                // file di-unlink 1 dtk setelah exec -> exe tampil (deleted).
+                val spawnCmd = "HIHU_PKG=$targetPkg $enginePath & pid=\$!; sleep 1; rm -f $enginePath; wait \$pid"
+                val pb = ProcessBuilder("su", "-c", spawnCmd)
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
 
                 if (myGen != engineGeneration.get() || !isEngineRunning.get() || isDestroying) {
                     try {
-                        ProcessBuilder("su", "-c", "pkill -9 hihu_engine").start().waitFor()
+                        ProcessBuilder("su", "-c", "pkill -9 -f ${engineProcName.ifBlank { "/data/local/tmp/[a-z][a-z][a-z][a-z][a-z][a-z]" }}").start().waitFor()
                     } catch (_: Exception) {
                     }
                     try {
@@ -883,7 +891,7 @@ class OverlayService : Service() {
 
                 engineProcess = proc
                 val pidString = getProcessPid(proc)
-                Log.d("EngineService", "EngineService: process started PID=$pidString gen=$myGen cmd='$enginePath $targetPkg'")
+                Log.d("EngineService", "EngineService: process started PID=$pidString gen=$myGen cmd='$enginePath (env HIHU_PKG)'")
 
                 uiHandler.post {
                     if (myGen != engineGeneration.get() || !isEngineRunning.get()) return@post
@@ -1216,7 +1224,8 @@ class OverlayService : Service() {
         ensureControlExecutor().execute {
             try {
                 // Bunuh binary native di dalam shell su dulu (proc.destroy() hanya menghentikan shell-nya)
-                val killProc = ProcessBuilder("su", "-c", "pkill -9 hihu_engine").start()
+                val killCmd = if (engineProcName.isNotBlank()) "pkill -9 -f ${engineProcName}" else "pkill -9 -f '/data/local/tmp/[a-z][a-z][a-z][a-z][a-z][a-z]'"
+                val killProc = ProcessBuilder("su", "-c", killCmd).start()
                 killProc.waitFor()
             } catch (e: Exception) {
                 e.printStackTrace()
