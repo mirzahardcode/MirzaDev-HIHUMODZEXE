@@ -30,7 +30,8 @@ static bool BONEPROBE_MODE = false;  // argv[2] == "boneprobe" -> print langkah 
 static bool FACADEPROBE_MODE = false;  // argv[2] == "facadeprobe" -> scan kandidat slot TypeInfo OB56, print nama klass tiap slot
 static bool STATEPROBE_MODE = false;   // argv[2] == "stateprobe" -> sampling state Player (hp/IsDead/zeppelin/bitmask visible), print perubahan
 
-constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa598298;
+// Global 2.135.1: slot GameFacade TypeInfo — disasm CurrentLocalPlayer @RVA 0x7800cc8 -> 0xa59cf10.
+constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa59cf10;
 constexpr uintptr_t OFFSET_STATIC_FIELDS     = 0xB8;
 constexpr uintptr_t MIN_USER_ADDR_64         = 0x1000000000ULL;
 
@@ -377,10 +378,11 @@ static std::string klass_name_at(int pid, uintptr_t klass) {
 }
 
 static void run_facadeprobe(int pid, uintptr_t base) {
+    // Global 2.135.1 (branch ob56-global-2-135-1): kandidat dari disasm binary Global.
     static const uintptr_t kCandidates[] = {
-        0xa598298, 0xa5991d0, 0xa59da70, 0xa5e4338, 0xa6c80a0,
-        0xa59d0c8, 0xa5bb070, 0xa5988e8, 0xa5c8550, 0xa634728,
-        0xa59daa0, 0xa599f90, 0xa691208,
+        0xa59cf10, // Global 2.135.1 — slot GameFacade (CurrentLocalPlayer @0x7800cc8)
+        0xa5a1d40, // Global 2.135.1 — slot kedua yang disentuh CurrentLocalPlayer (cek silang)
+        0xa598298, // India 2.136.1 (referensi, bukan slot Global)
         0xa872380, // kontrol OB55
     };
     for (uintptr_t rva : kCandidates) {

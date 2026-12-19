@@ -20,7 +20,9 @@
 #include <fcntl.h>
 #include <mutex>
 
-constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa598298;
+// Global 2.135.1: slot GameFacade TypeInfo — dari disasm CurrentLocalPlayer @RVA 0x7800cc8:
+//   adrp x19,#0xa59c000 ; ldr x19,[x19,#0xf10] -> 0xa59cf10 (India 2.136.1: 0xa598298).
+constexpr uintptr_t RVA_GAME_FACADE_TYPEINFO = 0xa59cf10;
 constexpr uintptr_t OFFSET_STATIC_FIELDS     = 0xB8;
 constexpr uintptr_t MIN_USER_ADDR_64         = 0x1000000000ULL;
 

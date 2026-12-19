@@ -13,8 +13,8 @@ android {
         applicationId = "com.mirzadev.hihumodz"
         minSdk = 28
         targetSdk = 37
-        versionCode = 16
-        versionName = "1.8.8"
+        versionCode = 17
+        versionName = "1.8.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
