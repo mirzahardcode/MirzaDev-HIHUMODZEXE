@@ -39,44 +39,15 @@ inline bool is_valid_ptr(uintptr_t ptr) {
            ptr != 0x7000000018ULL;
 }
 
-// --- Backend memori: 0=process_vm (default), 1=proc_mem ala Zytron Driver 6 ---
-// Driver 6 Zytron (cheat_read_mem/write_mem @0x15a498/0x159b80): fd /proc/<pid>/mem
-// dibuka O_RDWR sekali (lazy), lalu pread/pwrite per operasi. Di sini fd di-cache
-// dan dibuka ulang cuma kalau pid berubah; pread/pwrite aman dipakai bareng thread.
-static std::atomic<int> g_mem_backend{0};
-static std::mutex g_memfd_mutex;
-static int g_mem_fd = -1;
-static int g_mem_fd_pid = 0;
-
-int ensure_mem_fd(int pid) {
-    std::lock_guard<std::mutex> lock(g_memfd_mutex);
-    if (g_mem_fd >= 0 && g_mem_fd_pid == pid) return g_mem_fd;
-    if (g_mem_fd >= 0) { close(g_mem_fd); g_mem_fd = -1; g_mem_fd_pid = 0; }
-    char path[64];
-    std::snprintf(path, sizeof(path), "/proc/%d/mem", pid);
-    int fd = open(path, O_RDWR);
-    if (fd < 0) return -1;
-    g_mem_fd = fd;
-    g_mem_fd_pid = pid;
-    return fd;
-}
+// --- Backend memori: process_vm_readv/process_vm_writev SAJA ---
+// Jalur fd /proc/<pid>/mem (pread/pwrite ala Zytron Driver 6) DIHAPUS dari
+// engine Global: hindari FD mem game + literal "/proc/%d/mem" di binary, dan
+// cocok dgn hipotesis audit /proc/pid/mem sbg tersangka flag 'modifier'.
+// Override file /data/local/tmp/hihu_backend.txt tidak ada lagi.
 
 bool read_bytes(int pid, uintptr_t remote_addr, void* local_buf, size_t size) {
     if (pid <= 0 || size == 0 || !is_valid_ptr(remote_addr) || local_buf == nullptr) return false;
     if (size > std::numeric_limits<uintptr_t>::max() - remote_addr) return false;
-    if (g_mem_backend.load(std::memory_order_relaxed) == 1) {
-        int fd = ensure_mem_fd(pid);
-        if (fd < 0) return false;
-        size_t done = 0;
-        while (done < size) {
-            ssize_t n = pread(fd, static_cast<uint8_t*>(local_buf) + done, size - done,
-                              static_cast<off_t>(remote_addr + done));
-            if (n < 0) { if (errno == EINTR) continue; return false; }
-            if (n <= 0) return false;
-            done += static_cast<size_t>(n);
-        }
-        return true;
-    }
     size_t bytes_read = 0;
     while (bytes_read < size) {
         struct iovec local_iov { static_cast<uint8_t*>(local_buf) + bytes_read, size - bytes_read };
@@ -161,19 +132,6 @@ bool try_get_player_hp(int pid, uintptr_t ent_ptr, uint16_t& out_hp) {
 
 bool write_bytes(int pid, uintptr_t remote_addr, const void* local_buf, size_t size) {
     if (pid <= 0 || size == 0 || !is_valid_ptr(remote_addr) || local_buf == nullptr) return false;
-    if (g_mem_backend.load(std::memory_order_relaxed) == 1) {
-        int fd = ensure_mem_fd(pid);
-        if (fd < 0) return false;
-        size_t done = 0;
-        while (done < size) {
-            ssize_t n = pwrite(fd, static_cast<const uint8_t*>(local_buf) + done, size - done,
-                               static_cast<off_t>(remote_addr + done));
-            if (n < 0) { if (errno == EINTR) continue; return false; }
-            if (n <= 0) return false;
-            done += static_cast<size_t>(n);
-        }
-        return true;
-    }
     struct iovec local_iov { const_cast<void*>(local_buf), size };
     struct iovec remote_iov { reinterpret_cast<void*>(remote_addr), size };
     ssize_t nwrite = process_vm_writev(pid, &local_iov, 1, &remote_iov, 1, 0);
@@ -388,29 +346,6 @@ bool read_debug_enabled() {
     std::string s;
     if (!std::getline(f, s) || s.empty()) return false;
     return s[0] == '1';
-}
-
-// Backend dari file /data/local/tmp/hihu_backend.txt: "proc_mem" -> Driver 6 Zytron
-// (/proc/pid/mem pread/pwrite), selain itu process_vm (default, perilaku lama).
-// Guard lab: proc_mem HANYA aktif buat package game sendiri (ANTI-CHEAT LAB),
-// package lain ditolak dan fallback ke process_vm.
-int read_mem_backend(const std::string& pkg) {
-    std::ifstream f("/data/local/tmp/hihu_backend.txt");
-    std::string mode = "process_vm";
-    if (f.is_open()) { if (!(f >> mode)) mode = "process_vm"; }
-    if (mode == "proc_mem") {
-        if (pkg != "com.dts.freefiremax") {
-            std::printf("[BACKEND] proc_mem ditolak utk package non-lab '%s', fallback process_vm\n", pkg.c_str());
-            std::fflush(stdout);
-            return 0;
-        }
-        std::printf("[BACKEND] proc_mem (ala Zytron Driver 6) aktif utk package lab '%s'\n", pkg.c_str());
-        std::fflush(stdout);
-        return 1;
-    }
-    std::printf("[BACKEND] process_vm aktif\n");
-    std::fflush(stdout);
-    return 0;
 }
 
 static long long monotonic_ns() {
@@ -1011,7 +946,8 @@ int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
     const char* env_pkg = getenv("HIHU_PKG");
     const std::string pkg = (argc > 1 && argv[1][0] != '\0') ? argv[1] : (env_pkg != nullptr && env_pkg[0] != '\0' ? env_pkg : "com.dts.freefiremax");
-    g_mem_backend.store(read_mem_backend(pkg), std::memory_order_relaxed);
+    std::printf("[BACKEND] process_vm aktif\n");
+    std::fflush(stdout);
     std::thread(aim_silent_thread_fn).detach(); // niruin thread spawn Zytron (FUN_0012110c -> LAB_0015a66c)
     const float yOffset = (argc > 3) ? static_cast<float>(std::atof(argv[3])) : 1.1f; // meter Y ke titik badan
     int pid = -1; uintptr_t base = 0, gf_static = 0;
