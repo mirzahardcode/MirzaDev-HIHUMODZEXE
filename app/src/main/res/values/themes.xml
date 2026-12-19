@@ -11,4 +11,10 @@
     </style>
 
     <style name="Theme.HIHUMODZEXE" parent="Base.Theme.HIHUMODZEXE" />
+
+    <style name="Theme.HIHUMODZEXE.Splash" parent="Theme.HIHUMODZEXE">
+        <item name="android:windowBackground">@drawable/bg_screen</item>
+        <item name="android:statusBarColor">@color/hm_bg_top</item>
+        <item name="android:navigationBarColor">@color/hm_bg_top</item>
+    </style>
 </resources>

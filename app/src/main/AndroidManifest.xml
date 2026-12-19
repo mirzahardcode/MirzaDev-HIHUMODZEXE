@@ -23,7 +23,7 @@
             android:exported="true"
             android:label="@string/app_name"
             android:noHistory="true"
-            android:theme="@style/Theme.HIHUMODZEXE">
+            android:theme="@style/Theme.HIHUMODZEXE.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
