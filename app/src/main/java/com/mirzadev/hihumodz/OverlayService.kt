@@ -80,15 +80,18 @@ class OverlayService : Service() {
     private var engineProcess: Process? = null
     private var engineProcName: String = "" // nama acak binary engine per-start (footprint stealth)
 
-    // Perintah kill engine yang aman. JANGAN pakai `pkill -f` dengan pola path engine:
+    // Perintah kill engine yang aman & cepat. JANGAN pakai `pkill -f` dengan pola path engine:
     // shell `su -c` yang menjalankan copy/spawn memuat path /data/local/tmp/<6 huruf>
     // di cmdline-nya sendiri -> pkill -f membunuh shell itu (exit 137) sebelum cp jalan
-    // (gejala: ERROR (Binary missing)). Pakai -x (exact comm) + sapu /proc via readlink exe.
+    // (gejala: ERROR (Binary missing)).
+    // Catatan perf: loop `readlink` per-PID di inline `su -c` makan ~12 dtk; satu pipeline
+    // `ls -l /proc/*/exe | awk` cuma ~0.2 dtk dan tetap hanya menyasar exe /data/local/tmp/<6 huruf>.
     private fun engineKillShellCmd(): String {
         val sb = StringBuilder("pkill -9 -x hihu_engine 2>/dev/null; ")
         if (engineProcName.isNotBlank()) sb.append("pkill -9 -x $engineProcName 2>/dev/null; ")
-        sb.append("for p in /proc/[0-9]*; do e=\$(readlink \"\$p/exe\" 2>/dev/null) || continue; ")
-        sb.append("case \"\$e\" in /data/local/tmp/*) n=\${e##*/}; n=\${n%% *}; [ \${#n} -eq 6 ] && kill -9 \${p#/proc/} 2>/dev/null;; esac; done")
+        sb.append("ls -l /proc/[0-9]*/exe 2>/dev/null | awk '")
+        sb.append("\$8 ~ /^\\/proc\\/[0-9]+\\/exe\$/ && \$9 == \"->\" && \$10 ~ /^\\/data\\/local\\/tmp\\/[a-z][a-z][a-z][a-z][a-z][a-z]\$/ ")
+        sb.append("{ split(\$8,a,\"/\"); print a[3] }' | xargs -r kill -9 2>/dev/null")
         return sb.toString()
     }
     private val isEngineRunning = AtomicBoolean(false)
@@ -847,7 +850,9 @@ class OverlayService : Service() {
                 val randName = buildString(6) { val letters = ('a'..'z'); repeat(6) { append(letters.random()) } }
                 // Bersihkan engine lama/sisa sesi sebelumnya dengan cara aman (bukan pkill -f).
                 try {
+                    val tKill0 = System.currentTimeMillis()
                     ProcessBuilder("su", "-c", engineKillShellCmd()).start().waitFor()
+                    Log.d("EngineService", "EngineService: stale killer done in ${System.currentTimeMillis() - tKill0}ms")
                 } catch (_: Exception) {
                 }
                 engineProcName = randName
