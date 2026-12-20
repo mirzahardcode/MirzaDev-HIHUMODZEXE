@@ -79,6 +79,18 @@ class OverlayService : Service() {
     // Engine Lifecycle & IPC Fields
     private var engineProcess: Process? = null
     private var engineProcName: String = "" // nama acak binary engine per-start (footprint stealth)
+
+    // Perintah kill engine yang aman. JANGAN pakai `pkill -f` dengan pola path engine:
+    // shell `su -c` yang menjalankan copy/spawn memuat path /data/local/tmp/<6 huruf>
+    // di cmdline-nya sendiri -> pkill -f membunuh shell itu (exit 137) sebelum cp jalan
+    // (gejala: ERROR (Binary missing)). Pakai -x (exact comm) + sapu /proc via readlink exe.
+    private fun engineKillShellCmd(): String {
+        val sb = StringBuilder("pkill -9 -x hihu_engine 2>/dev/null; ")
+        if (engineProcName.isNotBlank()) sb.append("pkill -9 -x $engineProcName 2>/dev/null; ")
+        sb.append("for p in /proc/[0-9]*; do e=\$(readlink \"\$p/exe\" 2>/dev/null) || continue; ")
+        sb.append("case \"\$e\" in /data/local/tmp/*) n=\${e##*/}; n=\${n%% *}; [ \${#n} -eq 6 ] && kill -9 \${p#/proc/} 2>/dev/null;; esac; done")
+        return sb.toString()
+    }
     private val isEngineRunning = AtomicBoolean(false)
     private val engineGeneration = AtomicLong(0L)
     private var controlExecutor: ExecutorService? = null
@@ -833,9 +845,14 @@ class OverlayService : Service() {
                 // Footprint stealth: nama acak 6 huruf (pola /data/<acak> (deleted) Zytron),
                 // tidak ada string "hihu"/package di path maupun cmdline engine.
                 val randName = buildString(6) { val letters = ('a'..'z'); repeat(6) { append(letters.random()) } }
+                // Bersihkan engine lama/sisa sesi sebelumnya dengan cara aman (bukan pkill -f).
+                try {
+                    ProcessBuilder("su", "-c", engineKillShellCmd()).start().waitFor()
+                } catch (_: Exception) {
+                }
                 engineProcName = randName
                 val enginePath = "/data/local/tmp/$randName"
-                val copyCmd = "pkill -9 -f '/data/local/tmp/[a-z][a-z][a-z][a-z][a-z][a-z]'; cp -f ${appEngineFile.absolutePath} $enginePath && chmod 755 $enginePath; rm -f /data/local/tmp/hihu_engine"
+                val copyCmd = "cp -f ${appEngineFile.absolutePath} $enginePath && chmod 755 $enginePath; rm -f /data/local/tmp/hihu_engine"
                 val cpProc = ProcessBuilder("su", "-c", copyCmd).start()
                 val cpExit = cpProc.waitFor()
                 Log.d("EngineService", "EngineService: root copy & chmod exit code=$cpExit")
@@ -879,7 +896,7 @@ class OverlayService : Service() {
 
                 if (myGen != engineGeneration.get() || !isEngineRunning.get() || isDestroying) {
                     try {
-                        ProcessBuilder("su", "-c", "pkill -9 -f ${engineProcName.ifBlank { "/data/local/tmp/[a-z][a-z][a-z][a-z][a-z][a-z]" }}").start().waitFor()
+                        ProcessBuilder("su", "-c", engineKillShellCmd()).start().waitFor()
                     } catch (_: Exception) {
                     }
                     try {
@@ -1224,7 +1241,7 @@ class OverlayService : Service() {
         ensureControlExecutor().execute {
             try {
                 // Bunuh binary native di dalam shell su dulu (proc.destroy() hanya menghentikan shell-nya)
-                val killCmd = if (engineProcName.isNotBlank()) "pkill -9 -f ${engineProcName}" else "pkill -9 -f '/data/local/tmp/[a-z][a-z][a-z][a-z][a-z][a-z]'"
+                val killCmd = engineKillShellCmd()
                 val killProc = ProcessBuilder("su", "-c", killCmd).start()
                 killProc.waitFor()
             } catch (e: Exception) {
