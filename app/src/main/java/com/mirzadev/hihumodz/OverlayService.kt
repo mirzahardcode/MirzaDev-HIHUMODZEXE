@@ -559,9 +559,15 @@ class OverlayService : Service() {
                     // Debounce: tulis config maks ~8x/detik selama drag; final di onStop.
                     uiHandler.removeCallbacks(headPctWriteTask)
                     uiHandler.postDelayed(headPctWriteTask, 120)
-                    // Slider aktif = mode Safe (mix) supaya persen kepakai engine.
-                    if (rgAimTarget?.checkedRadioButtonId != R.id.rbTargetSafe) {
-                        rgAimTarget?.check(R.id.rbTargetSafe)
+                    // Ujung slider = mode paksa: 100 -> Headshot (mode 0),
+                    // 0 -> Bodyshot (mode 2), tengah -> Safe mix (mode 1, pakai persen).
+                    val targetId = when {
+                        progress >= 100 -> R.id.rbTargetHead
+                        progress <= 0 -> R.id.rbTargetBody
+                        else -> R.id.rbTargetSafe
+                    }
+                    if (rgAimTarget?.checkedRadioButtonId != targetId) {
+                        rgAimTarget?.check(targetId)
                     }
                 }
             }
@@ -569,6 +575,15 @@ class OverlayService : Service() {
             override fun onStopTrackingTouch(seekBar: SeekBar) {
                 uiHandler.removeCallbacks(headPctWriteTask)
                 writeHeadPct(headPct)
+                // Jaga-jaga sinkronisasi mode di akhir drag.
+                val targetId = when {
+                    headPct >= 100 -> R.id.rbTargetHead
+                    headPct <= 0 -> R.id.rbTargetBody
+                    else -> R.id.rbTargetSafe
+                }
+                if (rgAimTarget?.checkedRadioButtonId != targetId) {
+                    rgAimTarget?.check(targetId)
+                }
             }
         })
         seekHeadPct?.progress = headPct
